@@ -59,7 +59,7 @@ modules et les constats structurés du manifest `1.2.0`.
 - Le nouveau contenu de `latest.json` est préparé dans un fichier temporaire
   unique situé dans `history/`, puis publié par remplacement atomique.
 - Les fichiers temporaires et le verrou sont nettoyés à la fin de
-  l'écriture, y compris en cas d'erreur ou de signal.
+  l'écriture, y compris en cas d'erreur ou de signal interceptable.
 - Les lecteurs JSON conservent les entrées valides si une ligne de
   `runs.jsonl` est invalide ou tronquée et exposent un compteur d'erreurs
   structuré.
@@ -74,6 +74,29 @@ Les historiques issus d’un manifest `1.0.0` peuvent ne pas contenir
 une liste vide pour le dernier run.
 
 ## Commandes
+
+### Propriété du verrou de secours
+
+Le verrou par répertoire `history/.write.lock` reste commun à tous les
+rédacteurs de cette branche, même si la commande `flock` est installée. Sa
+création est atomique, avec les permissions `0700`. Un marqueur privé, le
+PID Bash réel et l'identité du répertoire limitent sa libération au processus
+qui vient de l'acquérir. Un sous-shell ou un autre rédacteur ne peut pas le
+libérer. Aucun fichier `owner` préexistant n'est ouvert ou supprimé.
+
+`AUDIT_HISTORY_LOCK_ATTEMPTS` accepte un entier de 1 à 1200, avec 200 essais
+par défaut et une pause de 50 ms entre essais. Un verrou existant n'est jamais
+repris automatiquement : son âge, un PID disparu ou des métadonnées absentes
+ne prouvent pas que sa suppression serait sûre. La variable expérimentale
+`AUDIT_HISTORY_STALE_LOCK_SECONDS` du chantier de durcissement n'est pas utilisée.
+
+Après un arrêt brutal (`SIGKILL`, panne), un verrou orphelin peut subsister.
+La récupération est une opération de maintenance : arrêter tous les
+producteurs d'historique et leurs relances automatiques, vérifier le dossier
+d'historique réellement utilisé, conserver le verrou pour diagnostic en le
+déplaçant dans ce même dossier, puis relancer un seul producteur. Ne pas
+supprimer un verrou sur la seule base de son ancienneté. Aucun script de
+récupération automatique n'est fourni.
 
 Lister les audits :
 

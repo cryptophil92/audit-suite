@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -74,7 +75,26 @@ class PublicErrorTests(unittest.TestCase):
         self.assertEqual(payload["error"], "json_file_missing")
         self.assertNotIn("path", payload)
         self.assertNotIn(str(hidden_path), json.dumps(payload))
-        self.assertIn(str(hidden_path), "\n".join(private_logs.output))
+        self.assertNotIn(str(hidden_path), "\n".join(private_logs.output))
+        self.assertIn("missing", "\n".join(private_logs.output))
+
+    def test_request_log_omits_query_and_rejected_request_line(self) -> None:
+        handler = object.__new__(server_module.AuditSuiteHandler)
+        handler.server = argparse.Namespace(quiet=False)
+        handler.client_address = ("127.0.0.1", 0)
+        handler.requestline = "GET /api/plan?targets=private-fixture HTTP/1.1"
+        with mock.patch("sys.stderr") as output:
+            handler.log_request(server_module.HTTPStatus.BAD_REQUEST)
+            handler.log_error("invalid %s", handler.requestline)
+            messages = str(output.write.call_args_list)
+            self.assertIn("HTTP 400", messages)
+            self.assertNotIn("private-fixture", messages)
+            self.assertNotIn("/api/plan", messages)
+            output.reset_mock()
+            handler.server.quiet = True
+            handler.log_request(200)
+            handler.log_error("unexpected %s", handler.requestline)
+            output.write.assert_not_called()
 
     def test_command_failure_hides_command_and_stderr(self) -> None:
         with self.assertLogs(server_module.LOGGER, level="ERROR") as private_logs:
@@ -95,7 +115,8 @@ class PublicErrorTests(unittest.TestCase):
         self.assertNotIn("command", payload)
         self.assertNotIn("stderr", payload)
         self.assertNotIn("sensitive internal detail", json.dumps(payload))
-        self.assertIn("sensitive internal detail", "\n".join(private_logs.output))
+        self.assertNotIn("sensitive internal detail", "\n".join(private_logs.output))
+        self.assertIn("returncode=7", "\n".join(private_logs.output))
 
     def test_invalid_json_hides_parser_and_command_details(self) -> None:
         with self.assertLogs(server_module.LOGGER, level="ERROR") as private_logs:
@@ -114,7 +135,8 @@ class PublicErrorTests(unittest.TestCase):
         self.assertNotIn("command", payload)
         self.assertNotIn("stderr", payload)
         self.assertNotIn("internal-command", json.dumps(payload))
-        self.assertIn("internal-command", "\n".join(private_logs.output))
+        self.assertNotIn("internal-command", "\n".join(private_logs.output))
+        self.assertIn("invalid JSON", "\n".join(private_logs.output))
 
 
 class RunArtifactSecurityTests(unittest.TestCase):
@@ -148,9 +170,13 @@ class RunArtifactSecurityTests(unittest.TestCase):
                     run_id,
                     {"manifest_path": f"output/{run_id}/manifest.json"},
                 )
-                self.assertEqual(loaded, manifest)
                 self.assertEqual(resolved_run_dir, run_dir.resolve())
-                self.assertIsNone(error)
+                if hasattr(os, "O_PATH"):
+                    self.assertEqual(loaded, manifest)
+                    self.assertIsNone(error)
+                else:
+                    self.assertIsNone(loaded)
+                    self.assertEqual(error, "manifest_safe_open_unsupported")
 
                 loaded, _, error = server_module.load_verified_manifest(
                     run_id,

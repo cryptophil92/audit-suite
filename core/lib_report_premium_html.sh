@@ -32,7 +32,7 @@ report_html_default_output_path() {
   local mode="${2:-private}"
   local filename="report.html"
 
-  _report_premium_validate_mode "$mode"
+  _report_premium_validate_mode "$mode" || return 1
 
   if [[ "$mode" == "shareable" ]]; then
     filename="report-shareable.html"
@@ -41,21 +41,35 @@ report_html_default_output_path() {
   printf '%s\n' "$(dirname -- "$manifest_path")/$filename"
 }
 
+_report_html_check_destination() {
+  local source="$1" destination="$2" mode="$3"
+  if [[ "$source" -ef "$destination" || -d "$destination" || -L "$destination" ]]; then
+    echo "Choisissez un fichier de rapport distinct du manifeste, sans lien symbolique." >&2
+    return 1
+  fi
+  case "$mode:$(basename -- "$destination")" in
+    shareable:report.html|shareable:report-technical.html|private:report-shareable.html|technical:report-shareable.html)
+      echo "Ce nom est réservé à un autre niveau de confidentialité." >&2
+      return 1
+      ;;
+  esac
+}
+
 report_html_generate() {
   local manifest_path="$1"
   local output_path="${2:-}"
   local mode="${3:-private}"
   local tmp_path normalized_path renderer_path
 
-  _report_premium_require_jq
-  _report_premium_validate_mode "$mode"
-  findings_validate_manifest_file "$manifest_path"
+  _report_premium_require_jq || return 1
+  _report_premium_validate_mode "$mode" || return 1
 
   if [[ -z "$output_path" ]]; then
     output_path="$(report_html_default_output_path "$manifest_path" "$mode")"
   fi
 
-  mkdir -p "$(dirname -- "$output_path")"
+  _report_html_check_destination "$manifest_path" "$output_path" "$mode" || return 1
+  mkdir -p -- "$(dirname -- "$output_path")" || return 1
   if ! tmp_path="$(mktemp -- "${output_path}.tmp.XXXXXX")"; then
     return 1
   fi
@@ -74,24 +88,10 @@ report_html_generate() {
   fi
 
   if ! cat > "$renderer_path" <<'JQ'
+    include "report_privacy";
+    include "lib_report_coverage";
+
     def h: tostring | @html;
-
-    def status_class($status):
-      if $status == "success" then "status-success"
-      elif $status == "partial" then "status-partial"
-      elif $status == "failed" then "status-failed"
-      elif $status == "skipped" then "status-skipped"
-      else "status-unknown"
-      end;
-
-    def status_label($status):
-      if $status == "success" then "Terminé"
-      elif $status == "partial" then "Partiel"
-      elif $status == "failed" then "Échoué"
-      elif $status == "skipped" then "Ignoré"
-      elif $status == "empty" then "Vide"
-      else "Inconnu"
-      end;
 
     def severity_rank($severity):
       if $severity == "critical" then 6
@@ -165,54 +165,6 @@ report_html_generate() {
 
     def yesno($value): if $value then "oui" else "non" end;
 
-    def anonymize_manifest:
-      . as $manifest
-      | (($manifest.targets // [])
-        | to_entries
-        | map({
-            key: .value,
-            value: ("Périmètre " + ((.key + 1) | tostring))
-          })
-        | from_entries) as $target_aliases
-      | (($manifest.findings // [])
-        | map(.asset.id)
-        | unique
-        | to_entries
-        | map({
-            key: .value,
-            value: ("Actif " + ((.key + 1) | tostring))
-          })
-        | from_entries) as $asset_aliases
-      | $manifest
-      | .run_id = "RAPPORT_PARTAGEABLE"
-      | .targets = (($manifest.targets // []) | map($target_aliases[.] // "Périmètre masqué"))
-      | .paths = {
-          output: "masqué dans la version partageable",
-          logs: "masqué dans la version partageable",
-          manifest: "masqué dans la version partageable"
-        }
-      | .modules = ((.modules // []) | map(
-          .output_path = "masqué dans la version partageable"
-        ))
-      | .findings = ((.findings // []) | map(
-          .scope.target = ($target_aliases[.scope.target] // "Périmètre masqué")
-          | .asset.id = ($asset_aliases[.asset.id] // "Actif masqué")
-          | if (.asset | has("address")) then
-              .asset.address = "masquée"
-            else
-              .
-            end
-          | if (.asset | has("hostname")) then
-              .asset.hostname = "masqué"
-            else
-              .
-            end
-          | .evidence = ((.evidence // []) | map(
-              .path = "masqué dans la version partageable"
-            ))
-          | .source.provenance = "Provenance détaillée disponible dans le rapport privé."
-        ));
-
     def sorted_findings:
       (.findings // [])
       | sort_by([
@@ -275,10 +227,14 @@ report_html_generate() {
         ) | join("\n"))
       end;
 
-    def unavailable_modules:
+    def unavailable_modules($coverage):
       [(.modules // [])[] | select((.status // "unknown") != "success")] as $items
-      | if ($items | length) == 0 then
-          "<p class=\"positive\">Toutes les vérifications enregistrées sont terminées.</p>"
+      | if $coverage.recorded == 0 then
+          "<p>Aucun contrôle enregistré. Impossible de déterminer la couverture.</p>"
+        elif ($items | length) == 0 then
+          if $coverage.missing > 0 or .summary.status != "success" then
+            "<p>Le bilan ne permet pas de confirmer la fin de tous les contrôles.</p>"
+          else "<p class=\"positive\">Tous les contrôles enregistrés sont terminés.</p>" end
         else
           "<ul class=\"compact-list\">"
           + ($items | map(
@@ -296,27 +252,37 @@ report_html_generate() {
           + "</ul>"
         end;
 
-    def executive_conclusion:
-      if (.summary.status // "unknown") == "failed" then
-        "L’audit est incomplet : au moins une vérification a échoué. Les constats restent utiles, mais la couverture doit être complétée."
-      elif (.summary.status // "unknown") == "partial" then
-        "L’audit est partiel. Les priorités ci-dessous doivent être lues avec les limites de couverture indiquées."
+    def executive_conclusion($coverage):
+      if .summary.status == "interrupted" then
+        "L’audit a été interrompu. Vérifiez les résultats manquants avant de conclure."
+      elif $coverage.recorded == 0 then
+        "Aucun contrôle enregistré. Les constats éventuels restent consultables, mais la couverture est inconnue."
+      elif .summary.status == "failed" or $coverage.failed > 0 then
+        "Des contrôles ont échoué. Consultez leurs motifs et complétez la couverture avant de conclure."
+      elif .summary.status != "success" or $coverage.success < $coverage.total then
+        "La couverture est incomplète. Consultez les contrôles partiels, ignorés ou sans résultat avant de conclure."
       elif ((.findings // []) | length) == 0 then
-        "Aucun constat structuré n’a été produit. Cela ne démontre pas l’absence de faille ; seules les vérifications exécutées et leurs limites sont couvertes."
+        "Aucun constat structuré. Cette absence ne garantit pas la sécurité du périmètre."
       else
-        "Les constats structurés ci-dessous permettent de prioriser les corrections. La gravité, la confiance et la validation restent volontairement séparées."
+        "Les résultats se limitent aux contrôles réalisés. Vérifiez les éléments à confirmer avant toute correction."
       end;
 
-    def executive_priorities:
-      (indexed_findings[0:3]) as $items
+    def open_action:
+      (.validation_status | IN("observed", "potential", "confirmed"))
+      and .severity != "informational"
+      and (.remediation.priority | IN("immediate", "short_term", "planned", "monitor"));
+
+    def executive_priorities($actions):
+      $actions[0:3] as $items
       | if ($items | length) == 0 then
-          "<p class=\"empty-state\">Aucune priorité structurée disponible.</p>"
+          "<p class=\"empty-state\">Aucune action prioritaire identifiée. Vérifiez aussi les limites de couverture.</p>"
         else
           "<ol class=\"priority-list\">"
           + ($items | map(
               "<li>"
               + "<a href=\"#" + finding_anchor(.) + "\">" + (.value.title | h) + "</a>"
               + "<span>"
+              + validation_label(.value.validation_status) + " · gravité "
               + severity_label(.value.severity // "unknown")
               + " · confiance "
               + (confidence_label(.value.confidence // "low") | ascii_downcase)
@@ -328,13 +294,12 @@ report_html_generate() {
           + "</ol>"
         end;
 
-    def finding_articles:
-      (indexed_findings) as $items
-      | if ($items | length) == 0 then
+    def finding_articles($items):
+      if ($items | length) == 0 then
           "<div class=\"empty-state\"><strong>Aucun constat structuré.</strong><p>Cette absence ne signifie pas que le périmètre est sécurisé. Consultez la couverture et les modules indisponibles.</p></div>"
         else
-          ($items | map(
-            . as $entry
+          ($items[]
+            | . as $entry
             | .value as $finding
             | "<article class=\"finding severity-" + ($finding.severity // "unknown")
             + "\" id=\"" + finding_anchor($entry) + "\">"
@@ -497,28 +462,24 @@ report_html_generate() {
                 end
               )
             + "</div></div></article>"
-          ) | join("\n"))
+          )
         end;
 
-    def action_group($priority; $title; $description):
-      [indexed_findings[] | select((.value.remediation.priority // "none") == $priority)] as $items
-      | "<div class=\"action-group\"><h3>" + ($title | h) + "</h3><p>" + ($description | h) + "</p>"
-      + (
-          if ($items | length) == 0 then
-            "<p class=\"empty-state compact\">Aucune action dans cette catégorie.</p>"
-          else
-            "<ol>" + ($items | map(
+    def action_group($actions; $priority; $title; $description):
+      [$actions[] | select(.value.remediation.priority == $priority)] as $items
+      | if ($items | length) == 0 then ""
+        else
+          "<div class=\"action-group\"><h3>" + ($title | h) + "</h3><p>" + ($description | h) + "</p>"
+          + "<ol>" + ($items | map(
               "<li><a href=\"#" + finding_anchor(.) + "\">" + (.value.title | h) + "</a>"
-              + "<span>" + (.value.remediation.action | h) + " · effort "
-              + (effort_label(.value.remediation.effort // "unknown") | ascii_downcase)
+              + "<span>" + validation_label(.value.validation_status) + " · " + (.value.remediation.action | h)
+              + " · effort " + (effort_label(.value.remediation.effort // "unknown") | ascii_downcase)
               + "</span></li>"
-            ) | join("")) + "</ol>"
-          end
-        )
-      + "</div>";
+            ) | join("")) + "</ol></div>"
+        end;
 
-    def evidence_rows:
-      [indexed_findings[] as $entry
+    def evidence_rows($indexed):
+      [$indexed[] as $entry
         | $entry.value.evidence[]?
         | {
             anchor: finding_anchor($entry),
@@ -544,8 +505,10 @@ report_html_generate() {
     (if $report_mode == "shareable" then anonymize_manifest else . end) as $report
     | $report
     | (indexed_findings) as $indexed
-    | ((.summary.findings.by_severity.critical // 0) + (.summary.findings.by_severity.high // 0)) as $urgent_count
-    | [
+    | ($indexed | map(select(.value | open_action))) as $actions
+    | ($actions | map(select(.value.severity | IN("critical", "high"))) | length) as $urgent_count
+    | report_coverage as $coverage
+    | (
       "<!doctype html>",
       "<html lang=\"fr\">",
       "<head>",
@@ -554,13 +517,14 @@ report_html_generate() {
       "  <meta name=\"robots\" content=\"noindex,nofollow\">",
       "  <title>Rapport Audit Suite — " + (.run_id | h) + "</title>",
       "  <style>",
-      "    :root { color-scheme: light dark; --bg:#f3f6fb; --surface:#ffffff; --surface-soft:#f8fafc; --text:#172033; --muted:#526079; --line:#d8e0ec; --brand:#173b66; --brand-soft:#e8f0fb; --focus:#ffb000; --positive:#166534; --warning:#9a4d00; --danger:#9b1c1c; --critical:#7f1d1d; --high:#9a3412; --medium:#92400e; --low:#1d4ed8; --info:#475569; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; }",
+      "    :root { color-scheme: light dark; --bg:#f3f6fb; --surface:#ffffff; --surface-soft:#f8fafc; --text:#172033; --muted:#526079; --line:#d8e0ec; --brand:#173b66; --brand-soft:#e8f0fb; --focus:#0759a6; --positive:#166534; --warning:#9a4d00; --danger:#9b1c1c; --critical:#7f1d1d; --high:#9a3412; --medium:#92400e; --low:#1d4ed8; --info:#475569; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, \"Segoe UI\", sans-serif; }",
       "    * { box-sizing: border-box; }",
-      "    html { scroll-behavior: smooth; }",
-      "    body { margin:0; background:var(--bg); color:var(--text); line-height:1.58; }",
+      "    html { scroll-padding-top:5rem; }",
+      "    @media (prefers-reduced-motion:no-preference) { html { scroll-behavior:smooth; } }",
+      "    body { margin:0; background:var(--bg); color:var(--text); line-height:1.58; overflow-wrap:anywhere; }",
       "    a { color:#0b57a4; text-underline-offset:3px; }",
       "    a:hover { text-decoration-thickness:2px; }",
-      "    a:focus-visible, summary:focus-visible { outline:3px solid var(--focus); outline-offset:3px; border-radius:3px; }",
+      "    :focus-visible { outline:3px solid var(--focus); outline-offset:3px; border-radius:3px; }",
       "    .skip-link { position:absolute; left:12px; top:-80px; background:#fff; color:#000; padding:10px 14px; z-index:100; }",
       "    .skip-link:focus { top:12px; }",
       "    header { background:linear-gradient(135deg,#102a49,#1f4f83); color:#fff; padding:34px max(24px,calc((100vw - 1180px)/2)); }",
@@ -579,7 +543,8 @@ report_html_generate() {
       "    p { margin:.45rem 0 .85rem; }",
       "    .eyebrow, .label { color:var(--muted); font-size:.78rem; font-weight:800; letter-spacing:.055em; text-transform:uppercase; }",
       "    .grid { display:grid; gap:14px; }",
-      "    .grid.summary-grid { grid-template-columns:repeat(auto-fit,minmax(165px,1fr)); }",
+      "    .grid > *, .finding-heading > *, .evidence-list li > *, .action-group { min-width:0; max-width:100%; }",
+      "    .grid.summary-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr)); }",
       "    .grid.two { grid-template-columns:repeat(2,minmax(0,1fr)); }",
       "    .card { border:1px solid var(--line); border-radius:12px; padding:15px; background:var(--surface-soft); min-width:0; }",
       "    .value { font-size:1.7rem; font-weight:850; margin-top:3px; }",
@@ -590,11 +555,11 @@ report_html_generate() {
       "    .status-partial, .status-skipped { background:#fff7d6; color:#713f12; border-color:#facc15; }",
       "    .status-failed { background:#fee2e2; color:#7f1d1d; border-color:#fca5a5; }",
       "    .status-unknown { background:#e2e8f0; color:#334155; border-color:#cbd5e1; }",
-      "    .severity-critical { background:#7f1d1d; color:#fff; }",
-      "    .severity-high { background:#ffedd5; color:#7c2d12; border-color:#fdba74; }",
-      "    .severity-medium { background:#fef3c7; color:#713f12; border-color:#fcd34d; }",
-      "    .severity-low { background:#dbeafe; color:#1e3a8a; border-color:#93c5fd; }",
-      "    .severity-informational, .severity-unknown { background:#e2e8f0; color:#334155; border-color:#cbd5e1; }",
+      "    .badge.severity-critical { background:#7f1d1d; color:#fff; }",
+      "    .badge.severity-high { background:#ffedd5; color:#7c2d12; border-color:#fdba74; }",
+      "    .badge.severity-medium { background:#fef3c7; color:#713f12; border-color:#fcd34d; }",
+      "    .badge.severity-low { background:#dbeafe; color:#1e3a8a; border-color:#93c5fd; }",
+      "    .badge.severity-informational, .badge.severity-unknown { background:#e2e8f0; color:#334155; border-color:#cbd5e1; }",
       "    .confidence, .validation, .effort { background:#eef2ff; color:#3730a3; border-color:#c7d2fe; }",
       "    .score-scored { background:#d1fae5; color:#065f46; border-color:#6ee7b7; }",
       "    .score-unscored { background:#f1f5f9; color:#475569; border-color:#cbd5e1; }",
@@ -605,7 +570,7 @@ report_html_generate() {
       "    .priority-list, .action-group ol { padding-left:1.25rem; }",
       "    .priority-list li, .action-group li { margin:.65rem 0; padding-left:.25rem; }",
       "    .priority-list span, .action-group li span { display:block; color:var(--muted); font-size:.9rem; }",
-      "    .finding { border:1px solid var(--line); border-left:7px solid var(--info); border-radius:14px; padding:20px; margin:20px 0; background:var(--surface); scroll-margin-top:70px; break-inside:avoid; }",
+      "    .finding { color:var(--text); border:1px solid var(--line); border-left:7px solid var(--info); border-radius:14px; padding:20px; margin:20px 0; background:var(--surface); scroll-margin-top:70px; break-inside:avoid; }",
       "    .finding.severity-critical { border-left-color:var(--critical); color:var(--text); }",
       "    .finding.severity-high { border-left-color:var(--high); color:var(--text); }",
       "    .finding.severity-medium { border-left-color:var(--medium); color:var(--text); }",
@@ -627,9 +592,9 @@ report_html_generate() {
       "    .action-plan { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }",
       "    .action-group { border:1px solid var(--line); border-radius:12px; padding:15px; background:var(--surface-soft); }",
       "    .empty-state { padding:14px; border:1px dashed #94a3b8; border-radius:10px; color:var(--muted); background:var(--surface-soft); }",
-      "    .empty-state.compact { padding:9px 11px; }",
+      "    .action-plan:empty { display:none; }",
       "    .table-wrap { overflow-x:auto; margin:12px 0; }",
-      "    table { width:100%; border-collapse:collapse; font-size:.9rem; }",
+      "    table { width:100%; min-width:38rem; border-collapse:collapse; font-size:.9rem; }",
       "    caption { text-align:left; font-weight:800; padding:0 0 8px; }",
       "    th, td { border-bottom:1px solid var(--line); padding:9px; text-align:left; vertical-align:top; }",
       "    th { background:var(--surface-soft); }",
@@ -637,20 +602,21 @@ report_html_generate() {
       "    .breakable { overflow-wrap:anywhere; word-break:break-word; }",
       "    .compact-list { margin:.5rem 0; }",
       "    footer { max-width:1180px; margin:0 auto; padding:0 24px 40px; color:var(--muted); font-size:.88rem; }",
-      "    @media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --surface:#172033; --surface-soft:#1e293b; --text:#eef4ff; --muted:#b9c5d8; --line:#3a465c; --brand-soft:#1e3a5f; } a { color:#8ec5ff; } .notice { background:#3b2d0a; color:#ffedb5; } .privacy { background:#402116; color:#ffd8c3; } .remediation { background:#153522; color:#dcfce7; border-color:#2f6f48; } .verification { background:#17492b; color:#dcfce7; } }",
-      "    @media (max-width:760px) { nav { position:static; } .grid.two, .action-plan { grid-template-columns:1fr; } .finding-heading { flex-direction:column; } .finding-heading .badge-row { justify-content:flex-start; max-width:none; } main { padding:18px 12px 44px; } header { padding:28px 18px; } section.report-section { border-radius:12px; padding:18px 14px; } .finding { padding:15px 12px; } }",
-      "    @media print { @page { size:A4; margin:14mm; } :root { color-scheme:light; --bg:#fff; --surface:#fff; --surface-soft:#fff; --text:#111827; --muted:#475569; --line:#cbd5e1; } body { background:#fff; font-size:10.5pt; } header { background:#fff; color:#111827; border-bottom:2px solid #173b66; padding:0 0 10mm; } header p { color:#334155; } nav, .skip-link { display:none; } main { max-width:none; padding:8mm 0 0; } section.report-section { box-shadow:none; border:0; border-radius:0; padding:0; margin:0 0 10mm; break-before:auto; } section.report-section + section.report-section { break-before:page; } .finding { box-shadow:none; break-inside:avoid; } details { break-inside:avoid; } details > summary { list-style:none; } a { color:#111827; text-decoration:none; } a[href^=\"http\"]::after { content:\" (\" attr(href) \")\"; font-size:8pt; overflow-wrap:anywhere; } .table-wrap { overflow:visible; } footer { padding:0; } }",
+      "    @media (prefers-color-scheme: dark) { :root { --bg:#0f172a; --surface:#172033; --surface-soft:#1e293b; --text:#eef4ff; --muted:#b9c5d8; --line:#3a465c; --brand-soft:#1e3a5f; --positive:#86efac; --focus:#ffcc58; } a { color:#8ec5ff; } .notice { background:#3b2d0a; color:#ffedb5; } .privacy { background:#402116; color:#ffd8c3; } .remediation { background:#153522; color:#dcfce7; border-color:#2f6f48; } .verification { background:#17492b; color:#dcfce7; } }",
+      "    @media (max-width:760px) { html { scroll-padding-top:0; } nav { position:static; } nav ul { flex-wrap:wrap; padding:12px; } .grid.two, .action-plan { grid-template-columns:minmax(0,1fr); } .finding-heading { flex-direction:column; } .finding-heading .badge-row { justify-content:flex-start; max-width:100%; } main { padding:18px 12px 44px; } header { padding:28px 18px; } section.report-section { border-radius:12px; padding:18px 14px; } .finding { padding:15px 12px; } }",
+      "    @media print { @page { size:A4; margin:14mm; } :root { color-scheme:light; --bg:#fff; --surface:#fff; --surface-soft:#fff; --text:#111827; --muted:#475569; --line:#cbd5e1; } body { background:#fff; font-size:10.5pt; } header { background:#fff; color:#111827; border-bottom:2px solid #173b66; padding:0 0 10mm; } header p { color:#334155; } nav, .skip-link { display:none; } main { max-width:none; padding:8mm 0 0; } section.report-section { box-shadow:none; border:0; border-radius:0; padding:0; margin:0 0 10mm; break-before:auto; } section.report-section + section.report-section { break-before:page; } .finding { box-shadow:none; break-inside:avoid; } details { break-inside:avoid; } details > summary { list-style:none; } a { color:#111827; text-decoration:none; } a[href^=\"http\"]::after { content:\" (\" attr(href) \")\"; font-size:8pt; overflow-wrap:anywhere; } .table-wrap { overflow:visible; } table { min-width:0; font-size:9pt; } th, td { padding:4px; } .notice, .remediation, .verification, .badge, .classification, .positive { background:#fff; color:#111827; border-color:#64748b; } footer { padding:0; } }",
       "  </style>",
       "</head>",
       "<body>",
       "<a class=\"skip-link\" href=\"#contenu\">Aller au contenu</a>",
       "<header>",
       "  <span class=\"classification " + (if $report_mode == "shareable" then "shareable" else "" end) + "\">"
-      + (if $report_mode == "shareable" then "Version partageable · identifiants masqués" else "Rapport privé · données sensibles" end)
+      + (if $report_mode == "shareable" then "Copie à contrôler avant transmission" else "Rapport privé · données sensibles" end)
       + "</span>",
       "  <h1>Rapport Audit Suite</h1>",
       "  <p>Audit <code>" + (.run_id | h) + "</code> · " + ((.created_at // "date inconnue") | h) + "</p>",
-      "  <p>Synthèse décisionnelle, constats sourcés et plan de remédiation.</p>",
+      "  <p>Synthèse, constats et plan d’action.</p>",
+      (if $report_mode == "shareable" then "  <p>Relisez les textes, les liens et les preuves avant tout envoi. Le masquage automatique est partiel.</p>" else "" end),
       "</header>",
       "<nav aria-label=\"Sommaire du rapport\"><ul>",
       "  <li><a href=\"#synthese\">Synthèse</a></li>",
@@ -658,22 +624,25 @@ report_html_generate() {
       "  <li><a href=\"#constats\">Constats</a></li>",
       "  <li><a href=\"#plan-action\">Plan d’action</a></li>",
       "  <li><a href=\"#annexe\">Annexe technique</a></li>",
+      "  <li><a href=\"#confidentialite\">Avant partage</a></li>",
       "</ul></nav>",
       "<main id=\"contenu\">",
       "<section class=\"report-section\" id=\"synthese\" aria-labelledby=\"titre-synthese\">",
       "  <div class=\"eyebrow\">Lecture décisionnelle</div>",
       "  <h2 id=\"titre-synthese\">Résumé exécutif</h2>",
       "  <div class=\"grid summary-grid\">",
-      "    <div class=\"card\"><div class=\"label\">Complétude</div><div class=\"value\"><span class=\"badge " + status_class(.summary.status // "unknown") + "\">" + status_label(.summary.status // "unknown") + "</span></div></div>",
+      "    <div class=\"card\"><div class=\"label\">État du traitement</div><div class=\"value\"><span class=\"badge " + status_class(.summary.status // "unknown") + "\">" + status_label(.summary.status // "unknown") + "</span></div></div>",
+      "    <div class=\"card\"><div class=\"label\">Couverture</div><div class=\"value-small\">" + ($coverage | coverage_label | h) + "</div></div>",
+      "    <div class=\"card\"><div class=\"label\">Modules ignorés</div><div class=\"value\">" + ($coverage.skipped | h) + "</div></div>",
       "    <div class=\"card\"><div class=\"label\">Constats</div><div class=\"value\">" + ((.summary.findings.total_count // 0) | h) + "</div></div>",
-      "    <div class=\"card\"><div class=\"label\">Critiques ou élevés</div><div class=\"value\">" + ($urgent_count | h) + "</div></div>",
+      "    <div class=\"card\"><div class=\"label\">Actions critiques ou élevées</div><div class=\"value\">" + ($urgent_count | h) + "</div></div>",
       "    <div class=\"card\"><div class=\"label\">Non notés</div><div class=\"value\">" + ((.summary.findings.unscored_count // 0) | h) + "</div></div>",
-      "    <div class=\"card\"><div class=\"label\">Modules partiels</div><div class=\"value\">" + ((.summary.partial_count // 0) | h) + "</div></div>",
-      "    <div class=\"card\"><div class=\"label\">Modules échoués</div><div class=\"value\">" + ((.summary.failed_count // 0) | h) + "</div></div>",
+      "    <div class=\"card\"><div class=\"label\">Modules partiels</div><div class=\"value\">" + ($coverage.partial | h) + "</div></div>",
+      "    <div class=\"card\"><div class=\"label\">Modules échoués</div><div class=\"value\">" + ($coverage.failed | h) + "</div></div>",
       "  </div>",
-      "  <div class=\"notice\"><strong>Conclusion prudente :</strong> " + (executive_conclusion | h) + "</div>",
+      "  <div class=\"notice\">" + (executive_conclusion($coverage) | h) + "</div>",
       "  <h3>Priorités</h3>",
-      executive_priorities,
+      executive_priorities($actions),
       "  <p><strong>Aucune note globale :</strong> le rapport utilise des niveaux, des comptes et des priorités expliquées. Il ne moyenne pas les scores.</p>",
       "</section>",
       "<section class=\"report-section\" id=\"couverture\" aria-labelledby=\"titre-couverture\">",
@@ -686,11 +655,12 @@ report_html_generate() {
       "    <div class=\"card\"><div class=\"label\">Durée cumulée</div><div class=\"value-small\">" + ((.summary.total_duration_seconds // 0) | h) + " s</div></div>",
       "  </div>",
       "  <h3>Vérifications indisponibles ou incomplètes</h3>",
-      unavailable_modules,
+      (if $coverage.missing > 0 then "  <p>Contrôles sans état exploitable " + ($coverage.missing | h) + "</p>" else "" end),
+      unavailable_modules($coverage),
       "  <div class=\"notice privacy\"><strong>Données sensibles :</strong> adresses, hôtes, services, vulnérabilités et chemins peuvent révéler l’environnement. Relire le rapport avant tout partage.</div>",
       (
         if $report_mode == "shareable" then
-          "  <div class=\"notice\"><strong>Anonymisation appliquée :</strong> les cibles, actifs, chemins et identifiants directs sont masqués. Les textes libres, titres, impacts et recommandations restent à relire manuellement.</div>"
+          "  <div class=\"notice\"><strong>Masquage automatique.</strong> Les identifiants et adresses connus du manifeste sont masqués, y compris leurs copies dans les textes et références. Les constats et preuves utilisent des alias locaux à ce rapport. Les autres informations sensibles restent à relire manuellement.</div>"
         else
           "  <p><a href=\"#confidentialite\">Voir la checklist avant partage</a>.</p>"
         end
@@ -700,33 +670,36 @@ report_html_generate() {
       "  <div class=\"eyebrow\">Lecture technique guidée</div>",
       "  <h2 id=\"titre-constats\">Constats priorisés</h2>",
       "  <p>Ordre : priorité de remédiation, gravité, confiance, puis identifiant stable.</p>",
-      finding_articles,
+      finding_articles($indexed),
       "</section>",
       "<section class=\"report-section\" id=\"plan-action\" aria-labelledby=\"titre-plan\">",
       "  <div class=\"eyebrow\">Remédiation</div>",
       "  <h2 id=\"titre-plan\">Plan d’action</h2>",
+      (if ($actions | length) == 0 then
+        "  <p class=\"empty-state\">Aucune action ouverte.</p>"
+       else "  <p>Les éléments à confirmer nécessitent une vérification avant toute intervention.</p>" end),
       "  <div class=\"action-plan\">",
-      action_group("immediate"; "Actions immédiates"; "Réduire rapidement un risque prioritaire après validation du changement."),
-      action_group("short_term"; "Court terme"; "Planifier les corrections importantes avec leurs prérequis."),
-      action_group("planned"; "Améliorations planifiées"; "Traiter les évolutions de fond dans un cycle maîtrisé."),
-      action_group("monitor"; "Surveillance"; "Confirmer l’évolution et réévaluer lors d’un prochain audit."),
+      action_group($actions; "immediate"; "Actions immédiates"; "Réduire rapidement un risque prioritaire après validation du changement."),
+      action_group($actions; "short_term"; "Court terme"; "Planifier les corrections importantes avec leurs prérequis."),
+      action_group($actions; "planned"; "Améliorations planifiées"; "Traiter les évolutions de fond dans un cycle maîtrisé."),
+      action_group($actions; "monitor"; "Surveillance"; "Confirmer l’évolution et réévaluer lors d’un prochain audit."),
       "  </div>",
-      "  <div class=\"notice\"><strong>Suivi :</strong> le statut de traitement et la comparaison détaillée avant/après seront reliés à l’historique dans l’évolution dédiée des vues résultats.</div>",
+      "  <p>Retrouvez les informations d’inventaire, les risques acceptés, les éléments résolus et les faux positifs dans les <a href=\"#constats\">constats détaillés</a>.</p>",
       "</section>",
       "<section class=\"report-section\" id=\"annexe\" aria-labelledby=\"titre-annexe\">",
       "  <div class=\"eyebrow\">Traçabilité</div>",
       "  <h2 id=\"titre-annexe\">Annexe technique</h2>",
-      "  <details open><summary>Modules et états d’exécution</summary><div class=\"details-body table-wrap\">",
+      "  <details open><summary>Modules et états d’exécution</summary><div class=\"details-body table-wrap\" role=\"region\" tabindex=\"0\" aria-label=\"Modules et états d’exécution\">",
       "    <table><caption>Résultats des modules</caption><thead><tr><th scope=\"col\">ID</th><th scope=\"col\">Nom</th><th scope=\"col\">État</th><th scope=\"col\">RC</th><th scope=\"col\">Durée</th><th scope=\"col\">Sortie</th><th scope=\"col\">Raison</th></tr></thead><tbody>",
       module_rows,
       "    </tbody></table>",
       "  </div></details>",
-      "  <details open><summary>Index des preuves</summary><div class=\"details-body table-wrap\">",
+      "  <details open><summary>Index des preuves</summary><div class=\"details-body table-wrap\" role=\"region\" tabindex=\"0\" aria-label=\"Index des preuves\">",
       "    <table><caption>Preuves référencées par les constats</caption><thead><tr><th scope=\"col\">Constat</th><th scope=\"col\">ID preuve</th><th scope=\"col\">Source</th><th scope=\"col\">Chemin</th><th scope=\"col\">Capture</th></tr></thead><tbody>",
-      evidence_rows,
+      evidence_rows($indexed),
       "    </tbody></table>",
       "  </div></details>",
-      "  <details open><summary>Options et chemins</summary><div class=\"details-body table-wrap\">",
+      "  <details open><summary>Options et chemins</summary><div class=\"details-body table-wrap\" role=\"region\" tabindex=\"0\" aria-label=\"Options et chemins\">",
       "    <table><caption>Configuration enregistrée</caption><tbody>",
       "      <tr><th scope=\"row\">IP publiques autorisées</th><td>" + yesno(.options.allow_public // false) + "</td></tr>",
       "      <tr><th scope=\"row\">Sans UDP</th><td>" + yesno(.options.no_udp // false) + "</td></tr>",
@@ -752,21 +725,20 @@ report_html_generate() {
       "</footer>",
       "</body>",
       "</html>"
-    ]
-    | .[]
+    )
 JQ
   then
     rm -f -- "$normalized_path" "$tmp_path" "$renderer_path"
     return 1
   fi
 
-  if ! jq -r --arg report_mode "$mode" -f "$renderer_path" "$normalized_path" > "$tmp_path"; then
+  if ! jq -L "$(_findings_repo_dir)/core" -r --arg report_mode "$mode" -f "$renderer_path" "$normalized_path" > "$tmp_path"; then
     rm -f -- "$normalized_path" "$tmp_path" "$renderer_path"
     return 1
   fi
 
   rm -f -- "$normalized_path" "$renderer_path"
-  if ! mv "$tmp_path" "$output_path"; then
+  if ! mv -- "$tmp_path" "$output_path"; then
     rm -f -- "$tmp_path"
     return 1
   fi

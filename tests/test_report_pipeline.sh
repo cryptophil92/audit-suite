@@ -67,9 +67,9 @@ printf '%s\n' "$pipeline_output" | grep -q '^HTML_REPORT='
 printf '%s\n' "$pipeline_output" | grep -q '^REPORT_PACK='
 
 [[ -f "$run_dir/report.html" ]]
-[[ -f "$run_dir/${run_id}_report_pack.tar.gz" ]]
+[[ -f "$run_dir/${run_id}_PRIVATE_report_pack.tar.gz" ]]
 
-tar -tzf "$run_dir/${run_id}_report_pack.tar.gz" > "$TMP_ROOT/list.txt"
+tar -tzf "$run_dir/${run_id}_PRIVATE_report_pack.tar.gz" > "$TMP_ROOT/list.txt"
 grep -q "AUDIT_SUITE_REPORT_PACK_${run_id}/manifest.json" "$TMP_ROOT/list.txt"
 grep -q "AUDIT_SUITE_REPORT_PACK_${run_id}/report.html" "$TMP_ROOT/list.txt"
 grep -q "AUDIT_SUITE_REPORT_PACK_${run_id}/logs/combined.log" "$TMP_ROOT/list.txt"

@@ -1,102 +1,55 @@
-# Préflight guidé
+# Vérifier les prérequis
 
-Le préflight explique ce qui est prêt, dégradé, ignoré ou bloquant avant
-qu’Audit Suite ne lance un module. Il est strictement local, ne modifie pas le
-système et ne produit aucun trafic réseau.
+Pour une première installation, commencez par le [diagnostic guidé hors ligne](DIAGNOSTIC.md). Le diagnostic général ci-dessous détaille les dépendances du socle. L’aperçu indique ce que la machine pourrait réaliser pour une sélection donnée. Ces commandes ne lancent aucun module.
 
-## Utilisation
-
-Diagnostic général :
+## 1. Le socle est-il disponible ?
 
 ```bash
 bash bin/check_deps.sh
 ```
 
-Diagnostic du plan réellement demandé :
+Le socle comprend `jq`, GNU `timeout`, `tar` et `gzip`. Une commande manquante bloque le diagnostic. Par défaut, le script n’installe rien. Avec l’option interactive `--install`, il propose les éléments manquants du socle et vérifie à nouveau leur présence après chaque série de réponses. Un refus ou un échec laisse le diagnostic en échec si un élément manque encore.
+
+Le diagnostic exige Python 3 pour contrôler les versions de Python, d’Expat et de `jq`. L’absence de Python, un seuil non atteint ou une version non vérifiable bloque ce diagnostic. Consultez les [versions de référence et les limites de la revue](DEPENDENCY_MAINTENANCE.md).
+
+Le message `SOCLE` indique que les commandes de base sont présentes. Les outils des modules, la détection locale et l’interface restent à examiner séparément.
+
+## 2. Quels contrôles seraient réalisables ?
 
 ```bash
-bash audit.sh \
-  --dry-run \
-  --profile full \
-  --targets 192.168.1.0/24 \
-  --categories 20_portscan_nmap.sh \
-  --run-id PREFLIGHT_LOCAL \
-  --no-zeek \
-  --no-suricata
+bash audit.sh --dry-run \
+  --targets 127.0.0.1 \
+  --categories 10_network_discovery.sh \
+  --run-id APERCU_LOCAL
 ```
 
-Le `--dry-run` affiche d’abord le préflight, puis le plan. Il ne crée pas de
-run et n’exécute pas Nmap.
+Cet aperçu vérifie le socle et les besoins liés au profil, aux options et aux contrôles retenus. Le contrôle des versions de `check_deps.sh` reste une étape distincte. Un problème de catalogue, un nom déjà pris ou un socle incomplet peut arrêter la préparation avant l’affichage du plan.
 
-## Lecture des états
+| État | Comment le lire |
+|---|---|
+| `OK` | L’élément indiqué est disponible. |
+| `INFO` | Une fonction annexe manque ou sa version est insuffisante. |
+| `DÉGRADÉ` | Une capacité manque. Lisez la limite indiquée pour l’environnement ou le contrôle concerné. |
+| `LIMITÉ` | Un contrôle couvre seulement une partie de son objectif, ou le plan global serait partiel. |
+| `IGNORÉ` | Une dépendance ou une information nécessaire manque. Le contrôle serait ignoré. |
+| `DÉSACTIVÉ` | Une option exclut le contrôle. |
+| `INDISPONIBLE` | Un module est indisponible, ou aucun contrôle de la sélection ne peut démarrer. |
+| `BLOQUANT` ou `ARRÊT` | Corrigez le problème signalé avant de poursuivre. |
+| `PRÊT` | Les prérequis des contrôles sélectionnés sont disponibles. |
 
-| État | Conséquence | Action |
-|---|---|---|
-| `OK` | capacité ou module prêt | aucune |
-| `INFO` | fonction annexe indisponible | installer l’outil seulement si cette fonction est souhaitée |
-| `DÉGRADÉ` | exécution possible avec couverture réduite | lire le repli annoncé avant de continuer |
-| `LIMITÉ` | module disponible mais volontairement partiel | lire la limite avant de continuer |
-| `IGNORÉ` | module non exécutable | installer ses commandes ; le manifest le marquera `skipped` sinon |
-| `INDISPONIBLE` | placeholder ou chemin obsolète | choisir un module sélectionnable |
-| `DÉSACTIVÉ` | module exclu par une option explicite | retirer l’option pour l’activer |
-| `BLOQUANT` | socle moteur incomplet | corriger avant tout lancement |
+**Si aucun contrôle n’est réalisable**, le diagnostic affiche `INDISPONIBLE`. Un aperçu valide peut tout de même afficher le plan et retourner `0`. Le lanceur refuse une exécution réelle dans cet état, avant de créer les dossiers.
 
-Le lancement n’est bloqué que si une commande indispensable au moteur ou au
-pack de rapport (`jq`, GNU `timeout`, `tar`, `gzip`) manque. Une dépendance
-propre à un module n’est pas transformée en échec global : le module est
-annoncé puis consigné comme `skipped`.
+**Si seule une partie est réalisable**, le diagnostic affiche `LIMITÉ`. Un contrôle ignoré apparaîtra comme `skipped` dans le bilan. Un mélange de contrôles terminés et ignorés donne un état global `partial` en l’absence d’échec ou d’interruption. Voir les [états et codes de sortie](CLI_ARGS.md).
 
-## Capacités contrôlées
+Le compteur des contrôles dégradés exclut les avertissements généraux liés à la plateforme et à la commande `ip`. Sans `ip`, l’interface et la plage locale ne sont pas détectées automatiquement. Dans tous les cas, les cibles doivent être fournies explicitement.
 
-### Environnement réseau
-
-La commande `ip`, fournie par le paquet `iproute2`, permet de détecter
-l’interface et le CIDR locaux. Sans elle, les cibles passées explicitement
-restent utilisables ; les champs détectés restent vides et le préflight annonce
-ce mode dégradé.
-
-### API locale
-
-Python 3.10 ou supérieur est requis pour l’API et le dashboard locaux. Son
-absence n’empêche pas le moteur Bash de fonctionner.
-
-### Privilèges Nmap
-
-Le module `20_portscan_nmap` déclare les besoins suivants :
-
-| Fonction | Besoin | Repli sans sockets brutes |
-|---|---|---|
-| profil `fast` TCP | privilège standard | Nmap utilise son mode compatible |
-| profil `full` | sockets brutes pour SYN et détection OS | TCP connect `-sT`, sans `-O` |
-| profil `stealth` | sockets brutes pour SYN | TCP connect `-sT`, moins discret |
-| étape UDP, tous profils | sockets brutes | étape ignorée et résultat `partial`, sauf si `--no-udp` a été demandé |
-
-La capacité est reconnue pour l’utilisateur root ou lorsqu’une capacité
-`cap_net_raw` est visible sur Nmap. Le préflight ne tente jamais d’élever les
-droits et n’affiche ni utilisateur, ni chemin de binaire, ni interface, ni
-adresse.
-
-## Sorties machine
+## Consulter les données locales
 
 ```bash
-bash bin/status_json.sh | jq '.capabilities'
-bash bin/modules_json.sh | jq '.modules[] | {id, maturity, selectable, capabilities, intrusiveness, privileges, requirements, limitations}'
+bash bin/status_json.sh
+bash bin/modules_json.sh
 ```
 
-`status_json.sh` expose uniquement des booléens et des catégories générales
-pour la plateforme, `iproute2`, Python et les sockets brutes.
-`modules_json.sh` expose aussi la maturité, les capacités, l’intrusivité, les
-privilèges et les limites. Voir [`MODULE_CATALOG.md`](MODULE_CATALOG.md).
+La première commande décrit les capacités générales. La seconde présente le [catalogue](MODULE_CATALOG.md), ses prérequis et ses limites. Le [plan JSON](PLAN_JSON.md) indique les contrôles demandés. Seul l’aperçu du lanceur rapproche cette demande des capacités locales.
 
-## Installation
-
-`bin/check_deps.sh` ne modifie rien par défaut. Son option `--install` reste
-interactive et ne propose que l’installation du socle bloquant. Les outils de
-modules et les capacités réseau doivent être installés selon la distribution,
-après lecture de sa documentation.
-
-## Limite de validation
-
-Les tests utilisent des commandes factices et simulent l’absence d’outils ou
-de privilèges. Ils prouvent le diagnostic, le skip et le repli déterministes,
-mais ne remplacent pas une validation sur Kali/Linux et un lab autorisé.
+Les tests du diagnostic utilisent des doubles et des absences simulées. Ils vérifient les messages et les décisions du lanceur. Ils ne mesurent pas la couverture réelle d’un environnement.

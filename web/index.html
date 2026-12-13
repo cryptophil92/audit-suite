@@ -3,133 +3,129 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AUDIT-SUITE</title>
+  <title>AUDIT-SUITE · Espace de travail</title>
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#main">Aller au contenu</a>
   <header>
-    <h1>AUDIT-SUITE</h1>
-    <p class="muted">Interface locale en lecture seule.</p>
+    <div class="wrap bar">
+      <div class="brand"><span class="mark" aria-hidden="true">✓</span> AUDIT-SUITE</div>
+      <span class="local">Interface locale · Lecture seule</span>
+      <button id="refresh" class="quiet" type="button">Actualiser</button>
+    </div>
+    <nav class="wrap" aria-label="Espace de travail">
+      <a href="#accueil">Accueil</a>
+      <a href="#preparer">Préparer</a>
+      <a href="#resultats">Résultats</a>
+      <a href="#installation">Installation</a>
+    </nav>
   </header>
-
-  <main>
-    <section class="grid">
-      <article class="card">
-        <h2>État moteur</h2>
-        <p id="status-summary" class="muted">Chargement...</p>
-      </article>
-      <article class="card">
-        <h2>Modules</h2>
-        <p id="modules-summary" class="muted">Chargement...</p>
-      </article>
-      <article class="card">
-        <h2>Historique</h2>
-        <p id="history-summary" class="muted">Chargement...</p>
-      </article>
-    </section>
-
-    <section class="card section-spaced" aria-labelledby="results-title">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">Consultation locale</p>
-          <h2 id="results-title">Historique et résultats</h2>
-          <p class="muted">Les décisions d’abord, les preuves et le JSON technique ensuite.</p>
+  <main class="wrap" id="main" tabindex="-1">
+    <p id="status" role="status" aria-atomic="true">Lecture des données locales…</p>
+    <noscript>Activez JavaScript pour consulter les données de cette interface locale.</noscript>
+    <section id="accueil" class="page">
+      <div class="hero">
+        <p class="eyebrow" id="welcome-label">Prise en main</p>
+        <h1 tabindex="-1" id="welcome-title">Découvrir un bilan d’audit</h1>
+        <p id="welcome-hint">Ouvrez un exemple fictif pour comprendre les priorités, les preuves et les limites. Aucune adresse à saisir.</p>
+        <div class="buttons">
+          <a class="button" id="last" href="#resultats" hidden>Lire le dernier bilan</a>
+          <a class="button" id="sample" href="#exemple">Voir un exemple</a>
         </div>
-        <button id="results-retry" class="button-secondary button-compact" type="button">
-          Réessayer
-        </button>
       </div>
-      <div id="results-alert" class="notice is-hidden" role="status" aria-live="polite"></div>
-      <div class="results-layout">
-        <nav class="history-panel" aria-label="Audits enregistrés">
-          <h3>Audits enregistrés</h3>
-          <div id="history-list" class="history-list">
-            <p class="muted">Chargement de l’historique...</p>
-          </div>
-        </nav>
-        <article id="run-detail" class="run-detail" aria-live="polite">
-          <h3>Sélectionnez un audit</h3>
-          <p class="muted">Le résumé, les états des modules et les rapports disponibles apparaîtront ici.</p>
+      <div class="grid section-spaced">
+        <article class="card">
+          <p class="eyebrow">01 &nbsp; Environnement</p>
+          <h2 id="base-summary">Vérification en cours</h2>
+          <p id="base-hint">Le socle, les outils et les droits sont vérifiés séparément.</p>
+          <a href="#installation">Vérifier l’installation</a>
+        </article>
+        <article class="card">
+          <p class="eyebrow">02 &nbsp; Préparation</p>
+          <h2 id="catalog-summary">Choisir les vérifications</h2>
+          <p>Relisez les cibles et les contrôles d’un périmètre autorisé. L’aperçu ne lance aucun audit.</p>
+          <a href="#preparer">Préparer un aperçu</a>
+        </article>
+        <article class="card">
+          <p class="eyebrow">03 &nbsp; Suivi</p>
+          <h2 id="history-summary">Bilans locaux</h2>
+          <p>Comparez les contrôles terminés et ignorés. Relisez chaque copie avant de la transmettre.</p>
+          <a href="#resultats">Consulter l’historique</a>
         </article>
       </div>
     </section>
-
-    <section class="card section-spaced">
-      <h2>Aperçu de plan</h2>
-      <form id="plan-form">
-        <label>
-          Cibles
-          <input id="plan-targets" name="targets" value="192.168.1.0/24" required>
-        </label>
-        <label>
-          Profil
-          <select id="plan-profile" name="profile">
-            <option value="fast">fast</option>
-            <option value="full">full</option>
-            <option value="stealth">stealth</option>
+    <section id="exemple" class="page" hidden>
+      <p class="eyebrow">Démonstration · Données fictives</p>
+      <h1 tabindex="-1">Lire un bilan</h1>
+      <p>Un contrôle ignoré limite les conclusions. Ouvrez la preuve pour voir comment confirmer le constat.</p>
+      <article id="example-run" class="card"></article>
+      <div class="buttons"><a class="button" href="#installation">Vérifier l’installation</a><a href="#accueil">Retour à l’accueil</a></div>
+    </section>
+    <section id="preparer" class="page" hidden>
+      <p class="eyebrow">Simulation · Sans exécution</p>
+      <h1 tabindex="-1">Aperçu de plan</h1>
+      <p>Utilisez uniquement des cibles privées autorisées. Les valeurs sont transmises à l’API locale dans l’URL de la requête.</p>
+      <div class="grid plan-layout">
+        <form class="card" id="plan" novalidate>
+          <label for="plan-targets">Cibles autorisées</label>
+          <p id="targets-help" class="muted">Adresses IPv4 privées ou réseaux au format CIDR, séparés par des virgules ou des espaces.</p>
+          <textarea id="plan-targets" rows="2" required aria-describedby="targets-help targets-error" spellcheck="false"></textarea>
+          <p class="error" id="targets-error"></p>
+          <label for="plan-profile">Profil</label>
+          <select id="plan-profile">
+            <option value="fast">Rapide</option>
+            <option value="full">Complet</option>
+            <option value="stealth">Discret</option>
           </select>
-        </label>
-        <label>
-          Catégories
-          <select id="plan-categories-mode" name="categories_mode">
-            <option value="all">Tous les modules</option>
+          <label for="plan-name">Nom de l’audit (facultatif)</label>
+          <input id="plan-name" placeholder="WEB_PLAN_PREVIEW" aria-describedby="name-help name-error" maxlength="128">
+          <p id="name-help" class="muted">Jusqu’à 128 caractères. Commencez par une lettre sans accent ou un chiffre. Points, tirets, deux-points et tirets bas admis ensuite.</p>
+          <p class="error" id="name-error"></p>
+          <label for="plan-categories-mode">Périmètre des vérifications</label>
+          <select id="plan-categories-mode" aria-describedby="modules-error">
             <option value="selected">Modules sélectionnés</option>
+            <option value="all">Tous les contrôles proposés</option>
           </select>
-        </label>
-        <div id="plan-module-selector" class="module-selector" aria-label="Sélection des modules">
-          <p class="muted">Chargement des modules...</p>
-        </div>
-        <label>
-          Run ID
-          <input id="plan-run-id" name="run_id" value="WEB_PLAN_PREVIEW">
-        </label>
-        <label>
-          <input id="plan-no-zeek" name="no_zeek" type="checkbox" checked>
-          Désactiver Zeek
-        </label>
-        <label>
-          <input id="plan-no-suricata" name="no_suricata" type="checkbox" checked>
-          Désactiver Suricata
-        </label>
-        <button type="submit">Afficher le plan JSON</button>
-      </form>
-      <pre id="plan-json">Aucun plan chargé.</pre>
+          <fieldset id="plan-module-selector" class="module-selector" aria-describedby="modules-error">
+            <legend>Contrôles à inclure</legend>
+            <div id="module-options"></div>
+          </fieldset>
+          <p id="modules-error" class="error"></p>
+          <p id="selection" class="muted"></p>
+          <button type="submit" id="preview">Afficher l’aperçu</button>
+        </form>
+        <article class="card" id="plan-result">
+          <h2 tabindex="-1" id="plan-heading">À relire avant de continuer</h2>
+          <p id="plan-hint">Choisissez au moins un contrôle. Vérifiez ensuite que la liste des cibles correspond à votre autorisation.</p>
+          <div id="plan-summary"></div>
+          <details id="plan-data" hidden><summary>Afficher le plan JSON</summary><pre id="plan-json"></pre></details>
+        </article>
+      </div>
     </section>
-
-    <section class="card section-spaced">
-      <h2>Modules disponibles</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Ordre</th>
-            <th>Nom</th>
-            <th>Chemin</th>
-          </tr>
-        </thead>
-        <tbody id="modules-table">
-          <tr><td colspan="3" class="muted">Chargement...</td></tr>
-        </tbody>
-      </table>
+    <section id="resultats" class="page" hidden>
+      <h1 tabindex="-1">Historique et résultats</h1>
+      <div id="results-alert"></div>
+      <div class="results-layout">
+        <aside aria-label="Audits récents">
+          <div class="bar"><h2>Audits récents</h2><button class="quiet" type="button" id="results-retry">Recharger</button></div>
+          <div id="history-list"></div>
+          <button type="button" id="more" hidden>Voir plus</button>
+        </aside>
+        <article id="run-detail" class="card" tabindex="-1"></article>
+      </div>
     </section>
-
-    <section class="card section-spaced">
-      <h2>Routes API locales</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Méthode</th>
-            <th>Chemin</th>
-            <th>Type</th>
-          </tr>
-        </thead>
-        <tbody id="routes-table">
-          <tr><td colspan="3" class="muted">Chargement...</td></tr>
-        </tbody>
-      </table>
+    <section id="installation" class="page" hidden>
+      <h1 tabindex="-1">Vérifier l’installation</h1>
+      <p>La présence d’une commande ne garantit ni la bonne version ni les droits d’exécution. Le diagnostic détaillé se fait dans le terminal avec <code>bash bin/check_deps.sh</code>.</p>
+      <div id="diagnostic" class="grid"></div>
+      <div class="buttons"><a class="button" href="#preparer">Préparer un aperçu</a><a href="#exemple">Voir un exemple</a></div>
+      <details class="section-spaced" id="api"><summary>Routes API locales</summary>
+        <table><thead><tr><th>Adresse</th><th>Méthode</th><th>Paramètres</th></tr></thead><tbody id="routes-table"></tbody></table>
+      </details>
     </section>
-
   </main>
-
+  <footer class="wrap">La consultation et la simulation restent locales. Toute exécution nécessite une autorisation et une action distincte dans le terminal.</footer>
 </body>
 </html>

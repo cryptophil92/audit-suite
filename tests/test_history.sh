@@ -14,7 +14,16 @@ source "core/lib_history.sh"
 
 export AUDIT_HISTORY_DIR
 AUDIT_HISTORY_DIR="$(mktemp -d)"
-trap 'rm -rf "$AUDIT_HISTORY_DIR"' EXIT
+test_owner="$BASHPID"
+# A failed assertion or an early exit must not remove another writer's files.
+# Only the parent owns the fixture and it must drain all outstanding jobs.
+# shellcheck disable=SC2317,SC2329
+cleanup_history_test() {
+  [[ "$BASHPID" == "$test_owner" ]] || return 0
+  wait || true
+  rm -rf -- "$AUDIT_HISTORY_DIR"
+}
+trap cleanup_history_test EXIT
 
 RUN_ID="AUDIT_TEST_001"
 LOG_DIR="$AUDIT_HISTORY_DIR/logs"
@@ -93,8 +102,8 @@ tail -n 1 "$(history_index_path)" | jq -e '.partial_count == 1' >/dev/null
 tail -n 1 "$(history_index_path)" | jq -e '.version == "0.2.34"' >/dev/null
 tail -n 1 "$(history_index_path)" | jq -e '.commit == "0123456789abcdef"' >/dev/null
 
-writer_pids=()
-for writer_id in $(seq 1 12); do
+writer_manifests=()
+for writer_id in {1..12}; do
   writer_manifest="$AUDIT_HISTORY_DIR/manifest.concurrent.$writer_id.json"
   jq -n \
     --arg run_id "AUDIT_CONCURRENT_$writer_id" \
@@ -119,21 +128,40 @@ for writer_id in $(seq 1 12); do
       paths: {output: ("output/" + $run_id)}
     }' > "$writer_manifest"
 
-  (
-    history_record_run "$writer_manifest"
-  ) &
+  writer_manifests+=("$writer_manifest")
+done
+
+# Prepare every input before starting the writers, as they share the fixture.
+writer_pids=()
+for writer_manifest in "${writer_manifests[@]}"; do
+  history_record_run "$writer_manifest" &
   writer_pids+=("$!")
 done
 
-for writer_pid in "${writer_pids[@]}"; do
-  wait "$writer_pid"
+# With errexit, a bare wait would abandon the remaining writers on failure.
+first_error=0
+for i in "${!writer_pids[@]}"; do
+  wait "${writer_pids[i]}" || {
+    rc=$?
+    printf 'history writer %d failed (rc=%d)\n' "$((i + 1))" "$rc" >&2
+    if (( first_error == 0 )); then
+      first_error=$rc
+    fi
+  }
 done
+if (( first_error != 0 )); then
+  exit "$first_error"
+fi
 
 history_state="$(history_read_index_json)"
 printf '%s\n' "$history_state" | jq -e '.invalid_line_count == 0' >/dev/null
 printf '%s\n' "$history_state" | jq -e '.runs | length == 13' >/dev/null
 printf '%s\n' "$history_state" | jq -e '[.runs[].run_id] | unique | length == 13' >/dev/null
-jq -e '.run_id | startswith("AUDIT_")' "$(history_latest_path)" >/dev/null
+printf '%s\n' "$history_state" | jq -e --slurpfile latest "$(history_latest_path)" '
+  ($latest | length) == 1 and
+  .runs[-1].run_id == $latest[0].run_id and
+  .runs[-1].manifest_path == $latest[0].manifest_path
+' >/dev/null
 [[ ! -e "$(history_lock_path)" ]]
 if find "$AUDIT_HISTORY_DIR" -maxdepth 1 \( -name '.record.*' -o -name '.latest.*' \) | grep -q .; then
   echo 'temporary history files were not cleaned up' >&2

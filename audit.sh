@@ -29,33 +29,35 @@ fi
 ALLOW_PUBLIC="$AUDIT_ARG_ALLOW_PUBLIC"
 
 # Charger libs
-for lib in core/lib_logging.sh core/lib_detect.sh core/lib_menu.sh core/lib_validate.sh core/lib_modules.sh core/lib_run_paths.sh core/lib_runner.sh core/lib_history.sh core/lib_update.sh core/lib_preflight.sh; do
+for lib in core/lib_logging.sh core/lib_detect.sh core/lib_menu.sh core/lib_validate.sh core/lib_modules.sh core/lib_run_paths.sh core/lib_runner.sh core/lib_history.sh core/lib_preflight.sh; do
   # shellcheck source=/dev/null
   source "$lib"
 done
 
-safe_emit() {
-  local lvl="$1" mod="$2"
-  shift 2 || true
-
-  if [[ -n "${LOG_FILE:-}" ]]; then
-    emit "$lvl" "$mod" "$@"
-  else
-    printf '%s [%s] [%s] %s\n' "$(date -Is)" "$lvl" "$mod" "$*" >&2
-  fi
-}
-
 finalize_run_outputs() {
-  local manifest_path="$1"
-  local finalize_output
+  local manifest_path="$1" output line html="" pack="" rc=0
+  output="$(bash bin/finalize_reports.sh "$manifest_path" 2>>"$LOG_FILE")" || rc=1
+  while IFS= read -r line; do
+    case "$line" in
+      HTML_REPORT=*) html="${line#*=}" ;;
+      REPORT_PACK=*) pack="${line#*=}" ;;
+    esac
+    [[ -z "$line" ]] || emit INFO "report" "$line"
+  done <<< "$output"
 
-  if finalize_output="$(bash bin/finalize_reports.sh "$manifest_path" 2>&1)"; then
-    while IFS= read -r line; do
-      [[ -n "$line" ]] && emit INFO "report" "$line"
-    done <<< "$finalize_output"
+  if [[ -f "$html" && -s "$html" ]]; then
+    printf '[OK] Rapport HTML privé · %s\n' "$html"
   else
-    emit WARN "report" "Final report generation failed: $finalize_output"
+    printf '[ÉCHEC] Rapport HTML · %s/report.html\n  Réessayer avec bash bin/report_html.sh %q\n' "$RUN_DIR" "$manifest_path" >&2
+    rc=1
   fi
+  if [[ -f "$pack" && -s "$pack" ]]; then
+    printf '[OK] Archive privée · %s\n' "$pack"
+  else
+    printf '[ABSENTE] Archive privée · %s/%s_PRIVATE_report_pack.tar.gz\n  Après le rapport, lancer bash bin/report_pack.sh %q\n' "$RUN_DIR" "$RUN_ID" "$manifest_path" >&2
+    rc=1
+  fi
+  return "$rc"
 }
 
 generate_module_findings() {
@@ -82,6 +84,7 @@ generate_module_findings() {
     while IFS= read -r line; do
       [[ -n "$line" ]] && emit INFO "findings" "$line"
     done <<< "$adapter_output"
+    return 0
   else
     emit ERROR "findings" "Module findings adaptation failed: $adapter_output"
     return 1
@@ -100,12 +103,26 @@ print_available_modules() {
   discover_modules_sorted | sed 's#^modules/##'
 }
 
-print_dry_run_plan() {
+print_plan() {
   local selected="$1"
   local planned_run_id="$2"
+  local -a scope=() controls=()
+  read -r -a scope <<< "$TARGETS"
+  read -r -a controls <<< "$selected"
+
+  if [[ "$AUDIT_ARG_DRY_RUN" != 1 ]]; then
+    printf '\nAUDIT-SUITE · Périmètre à vérifier avant exécution\n'
+    printf 'Audit %s · profil %s\n' "$planned_run_id" "$PROFILE"
+    printf 'Cibles (%d) · %s\n' "${#scope[@]}" "${TARGETS// /, }"
+    printf 'Contrôles demandés (%d) · %s\n' "${#controls[@]}" "${selected// /, }"
+    printf 'Options · %s\n' "${OPTS:-aucune exclusion supplémentaire}"
+    return 0
+  fi
 
   cat <<EOF
-AUDIT-SUITE dry run
+
+AUDIT-SUITE dry run · Aperçu sans exécution
+Cibles (${#scope[@]}) · ${TARGETS// /, }
 Run ID: $planned_run_id
 Profile: $PROFILE
 Targets: $TARGETS
@@ -124,115 +141,150 @@ if [[ "$AUDIT_ARG_LIST_MODULES" == "1" ]]; then
   exit 0
 fi
 
-# Pré-traitement signaux
-cleanup() {
-  if [[ -n "${LOG_BUS:-}" && -p "${LOG_BUS}" ]]; then
-    rm -f "${LOG_BUS}"
+cancel_run() {
+  printf 'Audit annulé. %s Aucun contrôle lancé.\n' "$1" >&2
+  exit 2
+}
+
+# Appel indirect par les gestionnaires INT et TERM.
+# shellcheck disable=SC2317,SC2329
+on_interrupt() {
+  local rc="$1"
+  trap '' INT TERM
+  printf '\nAudit interrompu. Aucun autre contrôle ne sera lancé.\n' >&2
+  if (( RUNNING_MODULES == 0 )); then
+    exit "$rc"
   fi
+  interrupt_modules "$rc"
+  emit WARN "launcher" "interrupted rc=$rc"
 }
-trap 'safe_emit ERROR "launcher" "interrupted"; cleanup' INT TERM
-trap 'cleanup' EXIT
 
-# Profil, cibles, catégories & options : CLI prioritaire, UI en fallback
+RUNNING_MODULES=0
+trap 'on_interrupt 130' INT
+trap 'on_interrupt 143' TERM
+
 PROFILE="$AUDIT_ARG_PROFILE"
-if [[ -z "${PROFILE:-}" ]]; then
-  PROFILE="$(ui_pick_profile || true)"
-fi
-[[ -z "${PROFILE:-}" ]] && PROFILE="fast"
-
 TARGETS="$AUDIT_ARG_TARGETS"
-if [[ -z "${TARGETS:-}" ]]; then
-  TARGETS="$(ui_enter_targets || true)"
-fi
-[[ -z "${TARGETS:-}" ]] && {
-  echo "Aucune cible fournie. Exemple: 192.168.1.0/24,192.168.27.0/24"
-  exit 1
-}
-
-if ! TARGETS="$(validate_targets "$TARGETS" "$ALLOW_PUBLIC")"; then
-  echo "Validation des cibles échouée. Audit annulé." >&2
-  exit 1
-fi
-
-if [[ "$ALLOW_PUBLIC" == "1" ]]; then
-  echo "ATTENTION: cibles publiques autorisées pour cette exécution. Vérifier l'autorisation écrite."
-fi
-
 CATEGORIES="$AUDIT_ARG_CATEGORIES"
-if [[ -z "${CATEGORIES:-}" ]]; then
-  CATEGORIES="$(ui_pick_categories || true)"
+OPTS="$AUDIT_ARG_OPTS"
+MODE=execute
+
+if [[ "$AUDIT_ARG_DRY_RUN" == 1 ]]; then
+  MODE=preview
+  PROFILE="${PROFILE:-fast}"
+  [[ -n "$TARGETS" && -n "$CATEGORIES" ]] || cancel_run "Aperçu incomplet. Précisez --targets et --categories."
+elif [[ "$AUDIT_ARG_CONFIRMED" == 1 ]]; then
+  [[ -n "$PROFILE" && -n "$TARGETS" && -n "$CATEGORIES" ]] ||
+    cancel_run "Précisez --profile, --targets et --categories avec --confirm-authorized."
+else
+  [[ -t 0 ]] || cancel_run "Sans terminal, fournissez --profile, --targets, --categories et --confirm-authorized. Pour un aperçu, utilisez --dry-run."
+  if [[ -z "$PROFILE" ]]; then
+    PROFILE="$(ui_pick_profile)" || cancel_run "Profil non confirmé."
+    _args_validate_profile "$PROFILE" || cancel_run "Profil non valide."
+  fi
+  if [[ -z "$TARGETS" ]]; then
+    TARGETS="$(ui_enter_targets)" || cancel_run "Périmètre non confirmé."
+  fi
+fi
+
+TARGETS="$(validate_targets "$TARGETS" "$ALLOW_PUBLIC")" || cancel_run "Périmètre non valide."
+if [[ "$ALLOW_PUBLIC" == 1 ]]; then
+  printf 'ATTENTION · Périmètres publics permis. Vérifiez votre autorisation écrite.\n' >&2
+fi
+if [[ -z "$CATEGORIES" ]]; then
+  CATEGORIES="$(ui_pick_categories)" || cancel_run "Sélection annulée."
 fi
 CATEGORIES="$(normalize_csv_to_commas "$CATEGORIES")"
+SELECTED="$(selected_modules_to_runner_args "$CATEGORIES")" ||
+  cancel_run "Sélection invalide. Consultez --list-modules."
 
-if ! validate_selected_modules "$CATEGORIES"; then
-  echo "Sélection de modules invalide. Utiliser --list-modules pour voir les modules disponibles." >&2
-  exit 1
-fi
-
-OPTS="$AUDIT_ARG_OPTS"
-if [[ -z "${OPTS:-}" ]]; then
-  OPTS="$(ui_confirm_opts || true)"
+if [[ "$MODE" == execute && "$AUDIT_ARG_CONFIRMED" == 0 && -z "$OPTS" ]]; then
+  OPTS="$(ui_confirm_opts)" || cancel_run "Options non confirmées."
 fi
 OPTS="$(normalize_csv_to_commas "$OPTS")"
-
 OPTS_NO_UDP=0; OPTS_NO_ZEEK=0; OPTS_NO_SURICATA=0
 [[ "$OPTS" == *"no-udp"* ]] && OPTS_NO_UDP=1
 [[ "$OPTS" == *"no-zeek"* ]] && OPTS_NO_ZEEK=1
 [[ "$OPTS" == *"no-suricata"* ]] && OPTS_NO_SURICATA=1
 
-SELECTED="$(selected_modules_to_runner_args "$CATEGORIES")"
-PLANNED_RUN_ID="$(resolve_run_id)"
-
-if ! preflight_run "$SELECTED"; then
-  exit 1
+RUN_ID="$(resolve_run_id)"
+validate_run_paths_available "$RUN_ID" || exit 1
+if [[ "$MODE" == execute && "$AUDIT_ARG_CONFIRMED" == 0 && ! -t 1 ]]; then
+  # Ne pas masquer le périmètre si la sortie standard est redirigée.
+  preflight_run "$SELECTED" "$MODE" >&2 || exit 1
+  print_plan "$SELECTED" "$RUN_ID" >&2
+else
+  preflight_run "$SELECTED" "$MODE" || exit 1
+  print_plan "$SELECTED" "$RUN_ID"
 fi
-
-if [[ "$AUDIT_ARG_DRY_RUN" == "1" ]]; then
-  print_dry_run_plan "$SELECTED" "$PLANNED_RUN_ID"
+if [[ "$MODE" == preview ]]; then
   exit 0
 fi
-
-if ! validate_run_paths_available "$PLANNED_RUN_ID"; then
-  exit 1
+if [[ "$AUDIT_ARG_CONFIRMED" == 0 ]]; then
+  ui_confirm_plan || cancel_run "Autorisation non confirmée."
 fi
 
-# Détecter environnement
 detect_env
-
-# RUN_ID & dossiers
-RUN_ID="$PLANNED_RUN_ID"
+umask 077
 RUN_DIR="$(run_output_path "$RUN_ID")"
 LOG_DIR="$(run_log_path "$RUN_ID")"
-TMP_DIR="tmp"
-if ! reserve_run_paths "$RUN_ID"; then
-  exit 1
-fi
-mkdir -p "$TMP_DIR"
-
-# Logging + event bus
+TMP_DIR="$RUN_DIR/tmp"
+reserve_run_paths "$RUN_ID" || exit 1
+mkdir "$TMP_DIR"
 init_logging "$RUN_ID"
 emit INFO "launcher" "Start profile=$PROFILE targets=$TARGETS allow_public=$ALLOW_PUBLIC opts=no-udp:$OPTS_NO_UDP,no-zeek:$OPTS_NO_ZEEK,no-suricata:$OPTS_NO_SURICATA"
 
-# Lancer UI logger tmux si dispo
-if command -v tmux >/dev/null 2>&1; then
-  ( RUN_ID="$RUN_ID" ui/ui_tmux_logger.sh ) || true
-fi
-
-# Export env standard pour les modules
 export RUN_ID TARGETS PROFILE RUN_DIR LOG_DIR LOG_FILE LOG_BUS OPTS_NO_UDP OPTS_NO_ZEEK OPTS_NO_SURICATA DEF_IFACE DEF_CIDR HAVE_X11 HAVE_TMUX ALLOW_PUBLIC AUDIT_RAW_SOCKET_AVAILABLE
 
-# Orchestration
-discover_modules_sorted >"$TMP_DIR/modules.list"
+RUNNING_MODULES=1
 run_modules "$SELECTED"
+RUNNING_MODULES=0
 
-# Manifest de run + historique local + exports finaux
 MANIFEST_PATH="$RUN_DIR/manifest.json"
-generate_module_findings
-AUDIT_FINDINGS_FILE="$RUN_DIR/findings.json"
-export AUDIT_FINDINGS_FILE
-write_manifest_json "$MANIFEST_PATH" "$SELECTED"
-finalize_run_outputs "$MANIFEST_PATH"
-history_record_run "$MANIFEST_PATH"
+printf '\nDossier · %s\nJournal · %s\n' "$RUN_DIR" "$LOG_FILE"
+if (( RUN_INTERRUPT_RC == 0 )); then
+  if ! generate_module_findings || [[ ! -s "$RUN_DIR/findings.json" ]]; then
+    printf '[ÉCHEC] Constats indisponibles. Résultats bruts conservés dans %s\n' "$RUN_DIR" >&2
+    exit 4
+  fi
+  printf '[OK] Constats · %s/findings.json\n' "$RUN_DIR"
+else
+  printf '[ARRÊT] Constats non consolidés et exports non lancés.\n'
+fi
+export AUDIT_FINDINGS_FILE="$RUN_DIR/findings.json"
+if ! write_manifest_json "$MANIFEST_PATH" "$SELECTED"; then
+  printf '[ÉCHEC] Bilan JSON indisponible. Résultats bruts conservés dans %s\n' "$RUN_DIR" >&2
+  (( RUN_INTERRUPT_RC == 0 )) || exit "$RUN_INTERRUPT_RC"
+  exit 4
+fi
+printf '[OK] Bilan JSON · %s\n' "$MANIFEST_PATH"
 
-emit INFO "launcher" "Terminé. Dossier: $RUN_DIR"
-echo "Audit terminé. Résultats: $RUN_DIR"
+read -r status successes partials failures skipped total findings < <(
+  jq -r '.summary | [.status, .success_count, .partial_count, .failed_count, .skipped_count,
+    .module_count, .findings.total_count] | @tsv' "$MANIFEST_PATH"
+)
+case "$status" in
+  success) label="Contrôles terminés"; rc=0 ;;
+  partial) label="Couverture partielle"; rc=3 ;;
+  empty) label="Aucun contrôle réalisé"; rc=1 ;;
+  interrupted) label="Audit interrompu"; rc="$RUN_INTERRUPT_RC" ;;
+  *) label="Échec"; rc=1 ;;
+esac
+printf '%s · %s sur %s terminés, %s partiels, %s en échec, %s ignorés.\n' \
+  "$label" "$successes" "$total" "$partials" "$failures" "$skipped"
+if (( RUN_INTERRUPT_RC == 0 )); then
+  printf 'Constats enregistrés · %s\n' "$findings"
+  finalize_run_outputs "$MANIFEST_PATH" || rc=4
+fi
+
+# Isoler l'écriture pour conserver errexit dans la fonction, même si on
+# doit intercepter un échec et rendre le bilan à l'utilisateur.
+history_record_run "$MANIFEST_PATH" &
+if wait "$!"; then
+  printf '[OK] Historique · %s\n' "$(history_index_path)"
+else
+  printf '[ÉCHEC] Historique non actualisé · %s\n' "$(history_index_path)" >&2
+  (( RUN_INTERRUPT_RC != 0 )) || rc=4
+fi
+emit INFO "launcher" "status=$status rc=$rc output=$RUN_DIR"
+exit "$rc"

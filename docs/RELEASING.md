@@ -11,7 +11,7 @@ l'historique de ces composants et ne constituent pas la version du produit.
 
 Les consommateurs suivants lisent ou valident la source canonique :
 
-- `./audit.sh --version` ;
+- `bash audit.sh --version` ;
 - `bash bin/version_json.sh` ;
 - l'en-tête serveur et `/api/health` ;
 - le document servi par `/api/openapi.json` ;
@@ -47,6 +47,28 @@ entrée datée existe dans [`CHANGELOG.md`](../CHANGELOG.md).
 
 Le premier tag suivant `v0.1.2` reste interdit tant que ces prérequis ne sont
 pas satisfaits.
+
+## Recette privée d’une version candidate
+
+La [migration depuis 0.2.34](MIGRATION_0_3.md) et les [contrôles visuels](WEB_SHELL.md)
+complètent la suite automatisée. Utiliser un dépôt Git complet pour vérifier
+les commits depuis la base de la demande d’intégration.
+
+```bash
+bash bin/diagnostic.sh --exact
+bash bin/sync_version.sh --check
+bash bin/check_no_new_runtime_artifacts.sh origin/main HEAD
+bash bin/test_all.sh
+AUDIT_SUITE_SHUFFLE=1 bash bin/test_all.sh
+```
+
+Effectuer le [contrôle local du ZIP](SOURCE_ARCHIVE.md) sur le même commit.
+Le contrôle des chemins inspecte les ajouts et modifications de toute la
+série, y compris les résultats retirés dans un commit ultérieur. Une suppression
+seule reste permise. Ce contrôle ne qualifie ni le contenu de tous les textes
+ni les anciennes branches. Le [ticket 37](https://github.com/cryptophil92/audit-suite/issues/37)
+reste à traiter en privé avant publication. La CI vérifie une archive locale
+temporaire sans la publier.
 
 ## Procédure
 

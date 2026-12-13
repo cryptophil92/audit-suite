@@ -5,9 +5,10 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
-cd "$REPO_DIR"
-
-before_output_count="$(find output -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
+tmp_root="$(mktemp -d)"
+trap 'rm -rf -- "$tmp_root"' EXIT
+cp -R "$REPO_DIR"/{audit.sh,core,etc,schemas,modules,VERSION} "$tmp_root/"
+cd "$tmp_root"
 
 list_output="$(bash audit.sh --list-modules)"
 printf '%s\n' "$list_output" | grep -q '10_network_discovery.sh'
@@ -53,14 +54,21 @@ if bash audit.sh \
   --dry-run \
   --profile fast \
   --targets 192.168.1.0/24 \
-  --categories does_not_exist.sh >/tmp/audit-suite-invalid-module.out 2>/tmp/audit-suite-invalid-module.err; then
+  --categories does_not_exist.sh >invalid.out 2>invalid.err; then
   echo 'invalid module accepted by dry-run' >&2
   exit 1
 fi
 
-grep -q 'Module inconnu ou indisponible: does_not_exist.sh' /tmp/audit-suite-invalid-module.err
+grep -q 'Module inconnu ou indisponible: does_not_exist.sh' invalid.err
 
-after_output_count="$(find output -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')"
-[[ "$before_output_count" == "$after_output_count" ]]
+multi="$(bash audit.sh --dry-run --targets '127.0.0.1, 127.0.0.2' --categories 10_network_discovery.sh)"
+grep -Fq 'Cibles (2) · 127.0.0.1, 127.0.0.2' <<< "$multi"
+[[ ! -e output && ! -e logs && ! -e tmp && ! -e history ]]
+mkdir -p output/AUDIT_TEST_LOCAL
+if bash audit.sh --dry-run --targets 127.0.0.1 --categories 10_network_discovery.sh \
+    --run-id AUDIT_TEST_LOCAL >/dev/null 2>&1; then
+  echo 'existing run id accepted' >&2
+  exit 1
+fi
 
 printf '[OK] dry-run tests passed\n'

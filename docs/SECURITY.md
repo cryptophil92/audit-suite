@@ -38,13 +38,7 @@ Toute autre cible est refusée par défaut.
 
 ## Option `--allow-public`
 
-L'option suivante désactive le blocage des IP publiques :
-
-```bash
-./audit.sh --allow-public
-```
-
-Elle doit être utilisée uniquement avec une autorisation explicite et vérifiable.
+L’exception concerne uniquement des périmètres explicitement autorisés. Elle ne confirme jamais le lancement.
 
 AUDIT-SUITE ne doit pas être lancé sur un périmètre qui ne t'appartient pas ou qui n'a pas été clairement autorisé.
 
@@ -119,3 +113,46 @@ Les réponses ajoutent également `X-Content-Type-Options: nosniff`,
 `Cross-Origin-Resource-Policy: same-origin`. Ces protections complètent le
 caractère local et en lecture seule de l'API ; elles ne remplacent pas la
 validation des données ni l'autorisation explicite d'un audit.
+
+## Destinations réseau et redirections
+
+Les six modules réseau revalident IPv4/CIDR juste avant les appels Nmap.
+Les cibles multilignes, noms DNS, URL, options et préfixes avec zéro initial
+sont refusés. Nmap reçoit les cibles normalisées en tableau et l'option
+`-n` désactive sa résolution DNS inverse.
+
+Le module HTTP considère la sortie Nmap comme une donnée non fiable. Chaque
+adresse doit être une IPv4 canonique appartenant à au moins une cible explicite.
+`--allow-public` permet de déclarer une cible publique ; il n'autorise
+aucune autre adresse découverte. Une adresse invalide ou hors périmètre annule
+tout le lot avant WhatWeb. Une erreur Nmap empêche également son lancement.
+
+Seuls les ports TCP 80 et 443 à l'état exactement `open` deviennent des URL
+`http://IP:80/` et `https://IP:443/`. Les doublons sont supprimés.
+Sans service ouvert, WhatWeb n'est pas appelé. Le fichier
+`http_targets.txt` est une trace ; WhatWeb lit l'instantané validé en mémoire
+par son entrée standard, sans rouvrir ce fichier.
+
+WhatWeb reste au niveau d'agressivité 1 et reçoit systématiquement
+`--follow-redirect=never --max-redirects=0`.
+Toutes les redirections sont désactivées, même internes au périmètre :
+redirections HTTP et rafraîchissements HTML. Un site qui impose une redirection
+peut donc être moins bien identifié. Les noms virtuels/SNI personnalisés ne
+sont pas pris en charge ; seuls HTTP/80 et HTTPS/443 sont sondés ici.
+
+Ces contrôles protègent les destinations fournies par AUDIT-SUITE et la politique
+de redirection WhatWeb. Ils ne sont pas un pare-feu de sortie pour les processus :
+les outils installés, leurs plugins et les scripts NSE restent du code de
+confiance. La catégorie NSE `vuln` n'est pas réauditée par cette correction.
+Pour imposer le périmètre à tous leurs paquets, utiliser un laboratoire avec
+filtrage réseau adapté. Ne pas interpréter ce contrôle comme une isolation
+contre un opérateur local capable de modifier le code ou les exécutables.
+
+Tests : `python3 tests/test_network_scope.py` utilise des scanners simulés.
+Si WhatWeb est installé, le dernier test exécute aussi le vrai binaire contre
+deux serveurs loopback, avec ports éphémères, pour les réponses HTTP
+301/302/303/307/308 et meta refresh. Il ne contacte aucune adresse extérieure.
+Sans ce binaire, ce seul test est explicitement ignoré ; la validation de
+livraison doit le faire tourner dans une sandbox Linux avec WhatWeb installé.
+
+Référence : [options officielles WhatWeb](https://github.com/urbanadventurer/WhatWeb/blob/master/whatweb).

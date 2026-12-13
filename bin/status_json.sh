@@ -19,9 +19,11 @@ OPTIONAL_DEPS=(ip python3 nmap snmpwalk tmux whiptail zenity fzf whatweb arp-sca
 
 usage_status_json() {
   cat <<'EOF'
-Usage: bash bin/status_json.sh
+Usage: bash bin/status_json.sh [--without-history]
 
 Options:
+  --without-history   Skip the index count and return null.
+  --for-snapshot      Reuse the module and history counts from the snapshot.
   -h, --help
 EOF
 }
@@ -33,46 +35,30 @@ require_jq() {
   fi
 }
 
-command_available() {
-  local name="$1"
-  command -v "$name" >/dev/null 2>&1
-}
-
 dependency_array_json() {
-  local tmp_json dep available tmp_next
-
-  tmp_json="$(mktemp)"
-  printf '[]\n' > "$tmp_json"
-
+  local dep available
   for dep in "$@"; do
     available=false
-    if command_available "$dep"; then
+    if preflight_command_available "$dep"; then
       available=true
     fi
-
-    tmp_next="$(mktemp)"
-    jq \
-      --arg name "$dep" \
-      --argjson available "$available" \
-      '. + [{name: $name, available: $available}]' \
-      "$tmp_json" > "$tmp_next"
-    mv "$tmp_next" "$tmp_json"
-  done
-
-  cat "$tmp_json"
-  rm -f "$tmp_json"
+    printf '%s\t%s\n' "$dep" "$available"
+  done | jq -Rn '[inputs | split("\t") | {name: .[0], available: (.[1] == "true")}]'
 }
 
 count_history_runs() {
   local index_path
   index_path="$(history_index_path)"
 
-  if [[ ! -s "$index_path" ]]; then
+  if [[ ! -f "$index_path" || ! -s "$index_path" ]]; then
     printf '0\n'
     return 0
   fi
 
-  history_read_index_json | jq -r '.runs | length'
+  jq -Rn 'reduce inputs as $line (0;
+    (try ($line | fromjson) catch null) as $entry
+    | if ($entry | type) == "object" then . + 1 else . end
+  )' "$index_path"
 }
 
 count_modules() {
@@ -86,8 +72,14 @@ emit_status_json() {
   preflight_detect_capabilities
   required_json="$(dependency_array_json "${REQUIRED_DEPS[@]}")"
   optional_json="$(dependency_array_json "${OPTIONAL_DEPS[@]}")"
-  modules_count="$(count_modules)"
-  history_count="$(count_history_runs)"
+  modules_count=null
+  if [[ "$1" != "--for-snapshot" ]]; then
+    modules_count="$(count_modules)" || modules_count=null
+  fi
+  history_count=null
+  if [[ -z "$1" ]]; then
+    history_count="$(count_history_runs)"
+  fi
 
   [[ -d modules ]] && modules_dir_exists=true
   [[ -f "$(history_index_path)" ]] && history_index_exists=true
@@ -103,6 +95,7 @@ emit_status_json() {
     --argjson required "$required_json" \
     --argjson optional "$optional_json" \
     --argjson modules_count "$modules_count" \
+    --argjson for_snapshot "$([[ "$1" == "--for-snapshot" ]] && printf true || printf false)" \
     --argjson history_count "$history_count" \
     --argjson modules_dir_exists "$modules_dir_exists" \
     --argjson history_index_exists "$history_index_exists" \
@@ -116,6 +109,9 @@ emit_status_json() {
     '{
       kind: $kind,
       schema_version: $schema_version,
+      available: true,
+      ready: ($platform_supported and $modules_dir_exists and ($modules_count > 0 or $for_snapshot)
+              and all($required[]; .available)),
       cwd: $cwd,
       checks: {
         modules_dir_exists: $modules_dir_exists,
@@ -164,7 +160,7 @@ case "${1:-}" in
     usage_status_json
     exit 0
     ;;
-  "")
+  ""|--without-history|--for-snapshot)
     ;;
   *)
     echo "Option inconnue: $1" >&2
@@ -174,4 +170,4 @@ case "${1:-}" in
 esac
 
 require_jq
-emit_status_json
+emit_status_json "${1:-}"

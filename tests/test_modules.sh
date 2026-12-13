@@ -6,6 +6,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 # shellcheck source=../core/lib_args.sh
 source "core/lib_args.sh"
@@ -49,12 +51,11 @@ if validate_selected_modules 'does_not_exist.sh' >/dev/null 2>&1; then
   exit 1
 fi
 
-if validate_selected_modules '50_snmp_enum.sh' >/tmp/module-selection.out 2>/tmp/module-selection.err; then
+if validate_selected_modules '50_snmp_enum.sh' >"$work/module-selection.out" 2>"$work/module-selection.err"; then
   echo 'placeholder module accepted explicitly' >&2
   exit 1
 fi
-grep -q 'Module non sélectionnable: 50_snmp_enum.sh (maturité: placeholder)' /tmp/module-selection.err
-rm -f /tmp/module-selection.out /tmp/module-selection.err
+grep -q 'Module non sélectionnable: 50_snmp_enum.sh (maturité: placeholder)' "$work/module-selection.err"
 
 if validate_selected_modules '' >/dev/null 2>&1; then
   echo 'empty module selection accepted' >&2

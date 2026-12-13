@@ -40,12 +40,25 @@ printf '%s\n' "$status_json" | jq -e '.capabilities.api.python3_available | type
 printf '%s\n' "$status_json" | jq -e '.capabilities.api.minimum_version_met | type == "boolean"' >/dev/null
 printf '%s\n' "$status_json" | jq -e '.capabilities.privileges.raw_socket_available | type == "boolean"' >/dev/null
 
-if bash bin/status_json.sh --unknown >/tmp/status-json.out 2>/tmp/status-json.err; then
+bash bin/status_json.sh --without-history | jq -e '
+  .counts.history_runs == null and .available and
+  .ready == (.capabilities.platform.supported and .checks.modules_dir_exists and
+             .counts.modules > 0 and all(.dependencies.required[]; .available))' >/dev/null
+
+for missing in "jq timeout tar gzip" "tar" ""; do
+  AUDIT_PREFLIGHT_FORCE_MISSING_COMMANDS="$missing" \
+    AUDIT_PREFLIGHT_FORCE_AVAILABLE_COMMANDS="jq timeout tar gzip" bash bin/status_json.sh |
+    jq -e --arg missing "$missing" '
+      .available and
+      ([.dependencies.required[] | select(.available == false) | .name] == ($missing | split(" ")))
+      and .ready == (($missing == "") and .capabilities.platform.supported)' >/dev/null
+done
+
+if bash bin/status_json.sh --unknown >"$tmp_history/test.out" 2>"$tmp_history/test.err"; then
   echo 'unknown option accepted' >&2
   exit 1
 fi
 
-grep -q 'Option inconnue' /tmp/status-json.err
-rm -f /tmp/status-json.out /tmp/status-json.err
+grep -q 'Option inconnue' "$tmp_history/test.err"
 
 printf '[OK] status JSON tests passed\n'

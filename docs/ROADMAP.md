@@ -1,4 +1,28 @@
-# Roadmap de professionnalisation
+# État de la version candidate
+
+Revue du 12 décembre 2026 · `0.3.0-rc.2` · Version expérimentale non publiée.
+
+| Domaine | Intégré dans cette version | Contrôle restant avant diffusion |
+|---|---|---|
+| Moteur | Préparation déclarative, arrêt de file, couverture et reprise des exports | Vérifier les automatisations qui utilisent les anciens codes |
+| Interface | Exemple, diagnostic, aperçu et résultats séparés | Cinq essais de prise en main, Firefox avec NVDA et vérification humaine au zoom |
+| Données | Rapport filtré, archive privée, comparaison soumise au retest | Régénérer et relire chaque copie avant transmission |
+| API | Pages de 50, curseur, détails à la demande, contrat OpenAPI | Confirmer la migration des intégrations externes après les essais synthétiques |
+| Maintenance | Diagnostic guidé, cache vérifié, historique des changements et ZIP contrôlés | CI sur le futur commit GitHub, validation des règles et traitement de l’historique |
+
+Cette révision ajoute le [diagnostic sans installation](DIAGNOSTIC.md), le [guide de migration](MIGRATION_0_3.md) et le [contrôle du ZIP](SOURCE_ARCHIVE.md).
+
+Consulter le [démarrage local](LOCAL_QUICKSTART.md), les [arguments et codes](CLI_ARGS.md),
+la [recette Web](WEB_SHELL.md), le [contrat API](OPENAPI.md) et la
+[maintenance des dépendances](DEPENDENCY_MAINTENANCE.md).
+Une publication requiert une décision distincte. Garder les données et les preuves
+sensibles hors du dépôt. Après fusion uniquement, réconcilier la version, les tickets et la livraison.
+
+---
+
+## Plan historique de juillet 2026
+
+Les jalons, priorités et états qui suivent sont conservés comme historique de conception.
 
 Cette roadmap traduit l’audit du 28 juillet 2026 et la direction produit validée
 jusqu’au 30 juillet 2026. L’[issue GitHub #58](https://github.com/cryptophil92/audit-suite/issues/58)

@@ -1,61 +1,48 @@
-# API Snapshot JSON
+# Instantané du tableau de bord
 
-`bin/api_snapshot_json.sh` agrège plusieurs sorties JSON locales dans un seul objet.
+`GET /api/snapshot` et `bash bin/api_snapshot_json.sh` renvoient le même objet
+`audit-suite.api_snapshot`, schéma `2.0.0`. La consultation ne crée aucun audit.
 
-## Commande
+## Lire les états
 
-```bash
-bash bin/api_snapshot_json.sh
-```
+`generated_at` indique la date UTC de la collecte. Une réponse HTTP 200 permet
+de consulter les composants disponibles, y compris si certains ont échoué.
 
-## Contenu agrégé
+| `state` | Interprétation et suite |
+| --- | --- |
+| `ready` | Les prérequis généraux et le catalogue sont disponibles. Consulter le contrôle préalable pour connaître les contrôles réellement réalisables. |
+| `degraded` | Des données manquent ou des lignes de l’index ont été écartées. Lire `history.degradation` ou l’erreur du composant concerné. |
+| `blocked` | Un prérequis général manque, l’état ou le catalogue est indisponible, ou aucun module n’est sélectionnable. Vérifier `status.dependencies.required`, `status.capabilities.platform` et `modules.available`. |
 
-La commande inclut :
+Le blocage est prioritaire. `degraded` vaut vrai pour les deux derniers états.
+`error_count` compte les erreurs de collecte, une seule fois par source. Un
+prérequis manquant peut bloquer la préparation sans erreur de collecte.
 
-- `status` : sortie de `bin/status_json.sh` ;
-- `modules` : sortie de `bin/modules_json.sh` ;
-- `history` : sortie de `bin/history_json.sh list` ;
-- `latest` : sortie de `bin/history_json.sh latest`.
+## Données renvoyées
 
-Le snapshot expose aussi :
+| Composant | Contenu |
+| --- | --- |
+| `status` | État du moteur et dépendances. Les compteurs proviennent des deux autres sources. |
+| `modules` | Catalogue local et nombre de modules sélectionnables. |
+| `history` | Première [page d’historique](HISTORY_JSON.md), avec au plus 50 résumés récents. |
+| `latest.latest` | Premier résumé valide de la page ou `null`. Le détail se consulte avec `GET /api/run?run_id=…`. |
 
-- `degraded` : `true` si l'index ou `latest.json` contient des données
-  illisibles ;
-- `error_count` : somme des erreurs de lecture de l'historique.
+Chaque composant a un booléen `available`. S’il est faux, conserver la dernière
+valeur connue avec sa date ou signaler l’indisponibilité. Les tableaux vides
+de secours ne prouvent pas que le catalogue ou l’historique sont vides.
+`status.counts.history_runs` vaut `null` si d’autres pages existent ou si la
+source est indisponible. `latest.available` reprend la disponibilité de l’index.
 
-Une corruption partielle n'empêche donc plus la production du snapshot. Les
-runs valides restent disponibles dans `history.runs` et le détail de la
-dégradation reste présent dans les objets `history` et `latest`.
+La version 2 remplace l’ancien historique complet et le dernier détail par ces
+résumés. `latest.json` reste accessible à la demande via `GET /api/latest`.
+Une erreur dans ce cache n’affecte pas l’accueil.
 
-## Sortie
+## Collecte
 
-```json
-{
-  "kind": "audit-suite.api_snapshot",
-  "schema_version": "1.0.0",
-  "generated_at": "2026-07-01T12:00:00Z",
-  "status": {},
-  "modules": {},
-  "history": {},
-  "latest": {}
-}
-```
-
-## Objectif
-
-Ce format prépare :
-
-- une lecture unique pour un futur backend API ;
-- l'affichage rapide d'un tableau de bord web ;
-- les diagnostics locaux avant lancement ;
-- les tests automatisés de l'état global du moteur.
-
-## Notes
-
-- La commande nécessite `jq`.
-- Elle respecte `AUDIT_HISTORY_DIR` via les scripts appelés.
-- Elle ne crée pas de dossier de run.
-- Elle ne lance aucun module.
-- Les quatre sorties sources sont calculées en parallèle, puis agrégées
-  uniquement si toutes les commandes réussissent.
-- La route HTTP `/api/snapshot` applique un budget par défaut de 15 secondes.
+Les trois commandes de lecture travaillent en parallèle. L’état ne recompte
+ni les modules ni les audits pendant la collecte. Avec GNU `timeout`, chaque
+commande dispose de 11 secondes, puis d’une seconde pour s’arrêter. Le budget
+HTTP global reste de 15 secondes par défaut et la limite de sortie de 1 Mio.
+`jq` est nécessaire à l’agrégation. La pagination utilise Python 3.10 ou plus.
+Sans cet interpréteur en ligne de commande, l’historique est indisponible et
+les autres composants restent consultables.
