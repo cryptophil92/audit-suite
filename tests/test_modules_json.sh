@@ -5,6 +5,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 catalog_json="$(bash bin/modules_json.sh)"
 
@@ -33,12 +35,11 @@ printf '%s\n' "$catalog_json" | jq -e \
 printf '%s\n' "$catalog_json" | jq -e 'all(.modules[]; (.name | test("_TEMPLATE") | not))' >/dev/null
 printf '%s\n' "$catalog_json" | jq -e '.selectable_count == ([.modules[] | select(.selectable)] | length)' >/dev/null
 
-if bash bin/modules_json.sh --unknown >/tmp/modules-json.out 2>/tmp/modules-json.err; then
+if bash bin/modules_json.sh --unknown >"$work/modules-json.out" 2>"$work/modules-json.err"; then
   echo 'unknown option accepted' >&2
   exit 1
 fi
 
-grep -q 'Option inconnue' /tmp/modules-json.err
-rm -f /tmp/modules-json.out /tmp/modules-json.err
+grep -q 'Option inconnue' "$work/modules-json.err"
 
 printf '[OK] modules JSON tests passed\n'

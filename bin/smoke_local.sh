@@ -15,8 +15,9 @@ if [[ -z "${SMOKE_HISTORY_DIR:-}" ]]; then
   _SMOKE_TMP_HISTORY_CREATED=1
 fi
 
+smoke_output="$(mktemp)"
 cleanup() {
-  rm -f /tmp/audit-suite-smoke.out
+  rm -f "$smoke_output"
   if [[ -n "${_SMOKE_TMP_HISTORY_CREATED:-}" && -d "$SMOKE_HISTORY_DIR" ]]; then
     rm -rf "$SMOKE_HISTORY_DIR"
   fi
@@ -49,7 +50,7 @@ smoke_step() {
   shift
 
   printf '[SMOKE] %s... ' "$name"
-  "$@" >/tmp/audit-suite-smoke.out
+  "$@" >"$smoke_output"
   printf 'OK\n'
 }
 

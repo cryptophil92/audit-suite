@@ -86,6 +86,11 @@ global.document = {
 
 const hostile =
   '<img src=x onerror="globalThis.compromised=true">&<script>bad()</script>';
+assert.deepStrictEqual(ui.selectableModules({modules:[{name:"unknown"}]}), []);
+assert.equal(ui.safeLocalReportUrl("/api/report?run_id=A&kind=shareable&kind=private"), "");
+for (const state of ["resolved", "accepted_risk", "false_positive"]) {
+  assert.equal(ui.isAction({severity:"high", validation_status:state, remediation:{priority:"immediate"}}), false);
+}
 const host = new FakeElement("div");
 const cell = ui.appendTextElement(host, "td", hostile);
 

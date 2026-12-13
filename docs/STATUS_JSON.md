@@ -16,6 +16,8 @@ La commande renvoie un objet JSON :
 {
   "kind": "audit-suite.status",
   "schema_version": "1.1.0",
+  "available": true,
+  "ready": true,
   "cwd": "/path/to/audit-suite",
   "checks": {
     "modules_dir_exists": true,
@@ -59,14 +61,19 @@ La commande renvoie un objet JSON :
 }
 ```
 
-## Objectif
+## Interpréter le résultat
 
-Ce format prépare :
+`available` signale la disponibilité des données. `ready` indique que la
+plateforme est prise en charge, le répertoire des modules est présent, le
+catalogue est utilisable et les dépendances obligatoires sont disponibles.
+Le contrôle préalable évalue les dépendances propres à la sélection.
 
-- le diagnostic local avant lancement ;
-- l'affichage d'un état de santé dans une future interface web ;
-- l'intégration avec un futur backend API ;
-- les tests automatisés autour de l'environnement local.
+La commande complète compte les objets de l’index en flux. L’option
+`--without-history` évite ce parcours et renvoie `counts.history_runs` à
+`null`. Le mode interne `--for-snapshot` laisse aussi le décompte des modules
+à [l’instantané](API_SNAPSHOT_JSON.md), qui réutilise le catalogue et la page
+d’historique. Dans l’instantané, un catalogue sans module sélectionnable rend
+`status.ready` faux.
 
 ## Notes
 

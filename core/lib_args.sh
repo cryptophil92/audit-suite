@@ -6,6 +6,7 @@ set -Eeuo pipefail
 AUDIT_ARG_HELP=0
 AUDIT_ARG_VERSION=0
 AUDIT_ARG_ALLOW_PUBLIC=0
+AUDIT_ARG_CONFIRMED=0
 AUDIT_ARG_DRY_RUN=0
 AUDIT_ARG_LIST_MODULES=0
 AUDIT_ARG_PROFILE=""
@@ -22,20 +23,33 @@ Options:
   --profile <fast|full|stealth>       Définit le profil sans menu interactif.
   --targets <cidr[,cidr...]>          Définit les cibles sans menu interactif.
   --categories <module[,module...]|all> Définit les modules/catégories sans menu interactif.
-  --run-id <id>                       Définit un identifiant de run stable.
+  --run-id <id>                       Nom de 1 à 128 caractères ASCII, commençant
+                                      par une lettre ou un chiffre, puis lettres,
+                                      chiffres, points, tirets, _ ou deux-points.
   --no-udp                            Désactive UDP.
   --no-zeek                           Désactive Zeek.
   --no-suricata                       Désactive Suricata.
   --allow-public                      Autorise les cibles publiques avec autorisation explicite.
+  --confirm-authorized                Confirme que le périmètre et les contrôles sont autorisés.
   --dry-run                           Valide et affiche le plan sans exécuter de modules.
   --list-modules                      Liste les modules disponibles puis quitte.
   --version                           Affiche la version et le commit puis quitte.
   -h, --help                          Affiche cette aide.
 
-Par défaut, AUDIT-SUITE refuse les IP/plages publiques et accepte uniquement les périmètres locaux/lab.
+Sans terminal interactif, une exécution exige --profile, --targets, --categories
+et --confirm-authorized. Les cibles publiques restent bloquées par défaut.
+L'aperçu exige des cibles et des catégories, et utilise le profil fast par défaut.
 
-Exemple:
-  ./audit.sh --profile fast --targets 192.168.1.0/24 --categories all --run-id AUDIT_TEST_LOCAL --no-zeek --no-suricata
+Codes de sortie
+  0  Consultation, aperçu ou exécution complète
+  1  Prérequis manquants, échec ou aucun contrôle réalisé
+  2  Paramètres invalides, autorisation absente ou annulation
+  3  Couverture partielle
+  4  Bilan, export ou historique incomplet
+  130 / 143  Interruption par INT / TERM
+
+Exemple sans exécution
+  ./audit.sh --dry-run --targets 127.0.0.1 --categories all
 EOF
 }
 
@@ -65,14 +79,15 @@ _args_validate_profile() {
 
 validate_run_id() {
   local run_id="$1"
+  local LC_ALL=C
 
   if [[ -z "$run_id" ]]; then
     echo "Run ID vide." >&2
     return 1
   fi
 
-  if ! [[ "$run_id" =~ ^[A-Za-z0-9_.:-]+$ ]]; then
-    echo "Run ID invalide: $run_id" >&2
+  if ! [[ "$run_id" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]]; then
+    echo "Nom d'audit invalide. Commencez par une lettre ou un chiffre ASCII. Maximum 128 caractères parmi A-Z, a-z, 0-9 et ._:-" >&2
     return 1
   fi
 }
@@ -94,6 +109,7 @@ parse_audit_args() {
   AUDIT_ARG_HELP=0
   AUDIT_ARG_VERSION=0
   AUDIT_ARG_ALLOW_PUBLIC=0
+  AUDIT_ARG_CONFIRMED=0
   AUDIT_ARG_DRY_RUN=0
   AUDIT_ARG_LIST_MODULES=0
   AUDIT_ARG_PROFILE=""
@@ -161,6 +177,10 @@ parse_audit_args() {
         ;;
       --allow-public)
         AUDIT_ARG_ALLOW_PUBLIC=1
+        shift
+        ;;
+      --confirm-authorized)
+        AUDIT_ARG_CONFIRMED=1
         shift
         ;;
       --dry-run)

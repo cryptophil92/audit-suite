@@ -72,12 +72,25 @@ printf '%s\n' "$paths_json" | jq -e '.kind == "audit-suite.history.paths"' >/dev
 printf '%s\n' "$paths_json" | jq -e '.paths.index | endswith("runs.jsonl")' >/dev/null
 printf '%s\n' "$paths_json" | jq -e '.paths.latest | endswith("latest.json")' >/dev/null
 
-if bash bin/history_json.sh unknown >/tmp/history-json.out 2>/tmp/history-json.err; then
+cat >>"$AUDIT_HISTORY_DIR/runs.jsonl" <<'JSONL'
+{"run_id":"_DEMO","finding_count":42}
+JSONL
+page="$(bash bin/history_json.sh page --limit 1)"
+jq -e '.count == 1 and .runs[0].run_id == "RUN_2" and .has_more
+       and .degradation.invalid_run_id_count == 1 and .error_count == 3' <<< "$page" >/dev/null
+bash bin/history_json.sh page --cursor "$(jq -r '.next_cursor' <<< "$page")" |
+  jq -e '.count == 1 and .runs[0].run_id == "RUN_1" and .next_cursor == null' >/dev/null
+bash bin/history_json.sh list | jq -e '.runs[-1].run_id == "_DEMO"' >/dev/null
+bash bin/history_json.sh run _DEMO | jq -e '.error == "invalid_run_id"' >/dev/null
+# A large legitimate cache must never be passed through a shell argument.
+jq -n '{run_id:"RUN_2", data:("a" * 150000)}' > "$AUDIT_HISTORY_DIR/latest.json"
+bash bin/history_json.sh latest | jq -e '(.latest.data | length) == 150000' >/dev/null
+
+if bash bin/history_json.sh unknown >"$tmp_history/test.out" 2>"$tmp_history/test.err"; then
   echo 'unknown command accepted' >&2
   exit 1
 fi
 
-grep -q 'Commande inconnue' /tmp/history-json.err
-rm -f /tmp/history-json.out /tmp/history-json.err
+grep -q 'Commande inconnue' "$tmp_history/test.err"
 
 printf '[OK] history JSON tests passed\n'

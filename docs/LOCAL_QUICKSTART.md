@@ -1,80 +1,50 @@
-# Démarrage local rapide
+# Découvrir AUDIT-SUITE sans lancer d’audit
 
-Cette procédure permet de vérifier AUDIT-SUITE localement sans lancer d'audit réel.
+Ouvrez un terminal Bash à la racine du dépôt sous Linux. Les commandes de ce guide consultent l’installation et préparent des aperçus. Elles ne lancent aucun module.
 
-## 1. Vérifier l’environnement
-
-```bash
-bash bin/check_deps.sh
-```
-
-Cette commande ne modifie rien. Elle distingue le socle bloquant, les
-fonctions annexes indisponibles et les modules qui seraient ignorés. Voir
-[`PREFLIGHT.md`](PREFLIGHT.md).
-
-## 2. Vérifier les commandes JSON
+## 1. Vérifier l’installation
 
 ```bash
-bash bin/smoke_local.sh
+bash audit.sh --version
+bash bin/diagnostic.sh
 ```
 
-Le smoke test contrôle les sorties JSON principales et le dry-run.
+Si le diagnostic affiche `BLOQUÉ`, suivez les indications du [guide de première installation](DIAGNOSTIC.md). La mention `NON VÉRIFIÉ` pour les versions exactes de livraison est normale ici. Les modules ont leurs [propres prérequis](PREFLIGHT.md).
 
-## 3. Lancer l'API locale
+## 2. Voir les contrôles disponibles
 
 ```bash
-python3 api/server.py --host 127.0.0.1 --port 8765
+bash audit.sh --list-modules
 ```
 
-L'écoute est locale par défaut.
+Cette liste donne les noms sélectionnables. Le [catalogue](MODULE_CATALOG.md) explique aussi les limites de chaque contrôle. La présence d’un nom dans la liste ne garantit pas que son outil est installé.
 
-## 4. Ouvrir le dashboard
-
-```text
-http://127.0.0.1:8765/
-```
-
-Le dashboard affiche :
-
-- état moteur ;
-- modules ;
-- historique ;
-- aperçu de plan ;
-- routes locales ;
-- dernier run.
-
-## 5. Tester un aperçu de plan
-
-Exemple direct :
+## 3. Essayer un aperçu local
 
 ```bash
-bash bin/plan_json.sh --profile fast --targets 192.168.1.0/24 --categories all --run-id TEST_LOCAL --no-zeek --no-suricata
+bash audit.sh --dry-run \
+  --targets 127.0.0.1 \
+  --categories 10_network_discovery.sh \
+  --run-id APERCU_LOCAL
 ```
 
-Cette commande produit un plan JSON sans lancer de module réel.
-Le lanceur `audit.sh --dry-run` ajoute un préflight humain avant ce plan.
+Lisez le résumé des prérequis, puis vérifiez que le plan indique une seule cible de bouclage, `127.0.0.1`. La commande s’arrête après l’aperçu. Aucun résultat n’est créé dans `output/` ou `logs/`.
 
-## 6. Consulter les routes
+- **Aucun contrôle réalisable** indique qu’il faut revoir les prérequis ou la sélection.
+- **Couverture partielle** invite à lire quelles vérifications seraient limitées ou ignorées.
+- **Identifiant déjà utilisé** demande de changer `APERCU_LOCAL`. Conservez les résultats existants.
+
+## 4. Consulter le même plan en JSON
 
 ```bash
-bash bin/routes_json.sh
+bash bin/plan_json.sh \
+  --targets 127.0.0.1 \
+  --categories 10_network_discovery.sh \
+  --run-id APERCU_LOCAL
 ```
 
-Ou via l'API locale :
+Le [plan JSON](PLAN_JSON.md) contient les paramètres et les chemins prévus. La [référence du lanceur](CLI_ARGS.md) détaille les confirmations, l’arrêt, les livrables et les codes de sortie.
 
-```text
-http://127.0.0.1:8765/api/routes
-```
+## Pour aller plus loin
 
-## 7. Consulter la version
-
-```bash
-bash bin/version_json.sh
-```
-
-## Garde-fous
-
-- Ne pas fusionner les PR empilées avant test local réel.
-- Conserver l'écoute API sur `127.0.0.1` tant que l'accès distant n'est pas explicitement validé.
-- Ne pas lancer de scan hors réseau personnel, lab ou environnement autorisé.
-- Utiliser d'abord `--dry-run` et les commandes JSON avant toute exécution réelle.
+Le [test local](SMOKE_LOCAL.md) vérifie les sorties JSON et l’aperçu avec un historique temporaire. Le [guide de l’interface locale](READONLY_API_SERVER.md) décrit la consultation en lecture seule.

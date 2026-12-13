@@ -9,16 +9,12 @@ cd "$REPO_DIR"
 # shellcheck source=../core/lib_run_paths.sh
 source "core/lib_run_paths.sh"
 
-run_id="RUN_PATH_TEST_$$"
-out_file="/tmp/run-path-test.out"
-err_file="/tmp/run-path-test.err"
-
-cleanup() {
-  rm -rf "output/$run_id" "logs/$run_id"
-  rm -f "$out_file" "$err_file" "$out_file.1" "$out_file.2" "$err_file.1" "$err_file.2"
-}
-trap cleanup EXIT
-cleanup
+tmp_root="$(mktemp -d)"
+trap 'rm -rf -- "$tmp_root"' EXIT
+cd "$tmp_root"
+run_id="RUN_PATH_TEST"
+out_file="run-path-test.out"
+err_file="run-path-test.err"
 
 [[ "$(run_output_path "$run_id")" == "output/$run_id" ]]
 [[ "$(run_log_path "$run_id")" == "logs/$run_id" ]]
@@ -31,7 +27,7 @@ if validate_run_paths_available "$run_id" >"$out_file" 2>"$err_file"; then
   exit 1
 fi
 grep -q "Chemin déjà existant: output/$run_id" "$err_file"
-rm -rf "output/$run_id"
+rmdir "output/$run_id"
 
 mkdir -p "logs/$run_id"
 if validate_run_paths_available "$run_id" >"$out_file" 2>"$err_file"; then
@@ -39,7 +35,7 @@ if validate_run_paths_available "$run_id" >"$out_file" 2>"$err_file"; then
   exit 1
 fi
 grep -q "Chemin déjà existant: logs/$run_id" "$err_file"
-rm -rf "logs/$run_id"
+rmdir "logs/$run_id"
 
 reserve_run_paths "$run_id" >"$out_file.1" 2>"$err_file.1" &
 pid_one=$!

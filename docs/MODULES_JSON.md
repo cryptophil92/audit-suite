@@ -3,6 +3,23 @@
 `bin/modules_json.sh` génère le catalogue complet des modules, y compris les
 placeholders et chemins obsolètes qui ne sont pas sélectionnables.
 
+Les métadonnées de préparation viennent de `etc/module-catalog.json`, validé par
+`schemas/module-catalog-1.0.0.validator.jq`. Le catalogue, le plan JSON, le préflight
+et le mode `--dry-run` ne chargent aucun script de module. L'API locale utilise ces
+mêmes commandes ; le format public du catalogue reste en version `1.2.0`.
+
+Seuls les fichiers déclarés sont sélectionnables, par nom simple ou avec le préfixe
+`modules/`. Les traversées de répertoires, liens symboliques et fichiers spéciaux
+sont refusés. Un catalogue absent ou invalide bloque la préparation ; aucun repli
+vers `source` n'est effectué. Le moteur charge toujours les modules lors d'une
+exécution explicitement demandée : cette protection ne rend pas fiable un module
+malveillant ni un dépôt modifiable par un autre utilisateur.
+
+Pour ajouter ou modifier un module, mettre à jour ses déclarations `MOD_*` et son
+entrée de catalogue dans le même changement, puis lancer `bash bin/test_all.sh`.
+`tests/test_plan_non_sourcing.py` vérifie la cohérence des métadonnées littérales et
+l'absence d'exécution pendant la préparation, avec des sentinelles sans scan réseau.
+
 ## Commande
 
 ```bash

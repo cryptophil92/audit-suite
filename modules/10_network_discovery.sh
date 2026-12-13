@@ -3,6 +3,9 @@
 # @version 0.2.2
 # shellcheck disable=SC2034,SC2153,SC2154
 set -Eeuo pipefail
+
+# shellcheck source=../core/lib_network.sh
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/core/lib_network.sh"
 MOD_ID="10_network_discovery"
 MOD_NAME="Découverte réseau"
 MOD_PRIO=10
@@ -22,10 +25,10 @@ mod_run(){
   local -a targets=()
 
   mkdir -p "$out"
-  read -r -a targets <<< "$TARGETS"
+  network_targets targets || return 2
 
   emit INFO "$MOD_ID" "Ping sweep / ARP / Top hosts"
   # Ping sweep de base via nmap (fallback si arp-scan indisponible)
-  nmap -sn -oA "$out/pingsweep" "${targets[@]}"
+  nmap -n -sn -oA "$out/pingsweep" "${targets[@]}"
 }
 mod_post(){ return 0; }

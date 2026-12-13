@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 TEST_RUNNER="$REPO_DIR/bin/test_all.sh"
+# The nested fixtures check deterministic default ordering.
+unset AUDIT_SUITE_SHUFFLE
 
 tmp_root="$(mktemp -d)"
 trap 'rm -rf "$tmp_root"' EXIT

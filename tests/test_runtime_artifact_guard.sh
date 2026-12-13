@@ -6,11 +6,11 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 GUARD="$REPO_DIR/bin/check_no_new_runtime_artifacts.sh"
 
-tracked_runtime_categories="$({
-  git -C "$REPO_DIR" ls-files -- output logs tmp history \
-    | awk -F/ 'NF { print $1 }' \
-    | sort -u
-} || true)"
+tracked_runtime_categories=""
+if [[ -e "$REPO_DIR/.git" ]]; then
+  tracked_runtime_categories="$(git -C "$REPO_DIR" ls-files -- output logs tmp history \
+    | awk -F/ 'NF { print $1 }' | sort -u)"
+fi
 if [[ -n "$tracked_runtime_categories" ]]; then
   printf '[FAIL] repository HEAD still tracks runtime artifact categories: %s\n' \
     "$(tr '\n' ' ' <<<"$tracked_runtime_categories" | sed 's/[[:space:]]*$//')" >&2
@@ -99,4 +99,28 @@ if [[ "$rename_rc" != "2" ]]; then
   exit 1
 fi
 
+# A clean tip is insufficient if an intermediate commit contained results.
+expect_refusal() {
+  local from="$1" to="$2" rc=0 output
+  output="$(cd "$tmp_repo" && bash "$GUARD" "$from" "$to" 2>&1)" || rc=$?
+  [[ "$rc" == 2 && "$output" != *"synthetic-private"* ]] || {
+    echo '[FAIL] expected a confidential refusal' >&2
+    exit 1
+  }
+}
+expect_refusal "$allowed" "$cleanup"
+mkdir -p "$tmp_repo/docs/Logs"
+printf 'sample\n' >"$tmp_repo/docs/Logs/synthetic-private"
+git -C "$tmp_repo" add docs/Logs/synthetic-private
+git -C "$tmp_repo" commit -qm 'fixture with noncanonical case'
+expect_refusal "$after_rename" HEAD
+printf 'sample\n' >"$tmp_repo/docs/synthetic-private_PRIVATE_report_pack.tar.gz"
+git -C "$tmp_repo" add docs/synthetic-private_PRIVATE_report_pack.tar.gz
+git -C "$tmp_repo" commit -qm 'fixture with a copied report archive'
+expect_refusal HEAD^ HEAD
+for range in missing "$cleanup"; do
+  rc=0
+  (cd "$tmp_repo" && bash "$GUARD" HEAD "$range") >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 65 ]] || exit 1
+done
 printf '[OK] runtime artifact guard tests passed\n'

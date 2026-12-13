@@ -1,66 +1,24 @@
-# Rapport HTML local
+# Rapports HTML locaux
 
-Audit Suite génère un rapport premium local et autonome à partir d’un
-`manifest.json`. Le rendu privé complet est le mode par défaut.
+Audit Suite produit des rapports autonomes depuis un `manifest.json`.
+Le mode par défaut affiche toutes les données privées. Les commandes
+s’exécutent depuis la racine du dépôt.
 
-## Commande
+## Choisir un rapport
 
-Générer le rapport à côté du manifest :
+| Besoin | Commande | Fichier produit près du manifeste |
+| --- | --- | --- |
+| Examiner tous les résultats | `bash bin/report_html.sh output/AUDIT_1/manifest.json` | `report.html` privé |
+| Préparer une copie à contrôler | `bash bin/report_html.sh --shareable output/AUDIT_1/manifest.json` | `report-shareable.html` |
+| Consulter les modules et leurs états | `bash bin/report_html.sh --technical output/AUDIT_1/manifest.json` | `report-technical.html` privé |
 
-```bash
-bash bin/report_html.sh output/AUDIT_1/manifest.json
-```
+Un chemin de sortie peut suivre le manifeste. Conservez des noms distincts
+pour le rapport privé et la copie. Si la validation échoue, un rapport
+existant reste intact.
 
-Cela crée :
-
-```text
-output/AUDIT_1/report.html
-```
-
-Générer vers un chemin explicite :
-
-```bash
-bash bin/report_html.sh output/AUDIT_1/manifest.json output/AUDIT_1/rapport.html
-```
-
-Générer une copie partageable :
-
-```bash
-bash bin/report_html.sh --shareable output/AUDIT_1/manifest.json
-```
-
-Cela crée `report-shareable.html` avec les cibles, actifs et chemins directs
-masqués. Les textes libres restent à relire manuellement.
-
-Conserver l’ancien relevé centré sur les modules :
-
-```bash
-bash bin/report_html.sh --technical output/AUDIT_1/manifest.json
-```
-
-Cela crée `report-technical.html`.
-
-## Entrée
-
-Le script lit les manifests AUDIT-SUITE `1.0.0`, `1.1.0` et `1.2.0` décrits
-dans :
-
-```text
-docs/REPORT_SCHEMA.md
-```
-
-Champs utilisés :
-
-- `run_id`
-- `created_at`
-- `profile`
-- `targets`
-- `options`
-- `paths`
-- `summary`
-- `modules`
-- `findings_schema_version`
-- `findings`
+Le script lit les [manifestes 1.0.0, 1.1.0 et 1.2.0](REPORT_SCHEMA.md).
+Les deux premières versions ne contiennent pas de constats structurés.
+Leur absence ne prouve pas que le périmètre est sécurisé.
 
 ## Contenu du rapport
 
@@ -68,60 +26,76 @@ Le rapport contient deux niveaux de lecture.
 
 ### Synthèse décisionnelle
 
-- complétude de l’audit ;
-- répartition des constats ;
-- priorités principales ;
-- conclusion prudente ;
-- vérifications indisponibles ou partielles ;
-- avertissement de confidentialité ;
-- absence explicite de note globale artificielle.
+L’état du traitement, les contrôles terminés et le nombre de constats sont
+présentés séparément. Un ancien traitement marqué terminé peut ne couvrir
+qu’un contrôle sur six si cinq ont été ignorés. Les contrôles partiels,
+échoués, ignorés et sans état exploitable restent identifiables. Une
+interruption est signalée. Sans contrôle enregistré, la couverture reste
+inconnue, même si le manifeste contient des constats.
+
+Les trois premières priorités et le plan d’action utilisent la même liste.
+Elle retient les constats observés, à confirmer ou confirmés, de gravité autre
+qu’informative, avec une priorité de correction ou de surveillance. Elle peut
+être vide. Les informations d’inventaire, les risques acceptés, les éléments
+résolus et les faux positifs restent consultables dans le détail. Aucun score
+global ne résume l’audit.
 
 ### Détail technique
 
-- constats triés par priorité, gravité et confiance ;
-- actif, service et périmètre ;
-- observation et impact ;
-- score, méthode, vecteur et justification, ou état `Non noté` ;
-- provenance et preuves référencées ;
-- remédiation, effort, risque du changement et vérification ;
-- références et limites ;
-- plan d’action ;
-- modules, options, chemins et index des preuves.
+Chaque fiche présente l’actif, le service, le périmètre, l’observation et
+l’impact possible. La gravité, la confiance et le statut de validation sont
+distincts. Une note est accompagnée de sa méthode et de sa justification.
+Les preuves référencées, les corrections proposées, les limites et les
+vérifications restent accessibles depuis la fiche. L’annexe regroupe les
+modules, les options, les chemins et l’index des preuves.
 
-Les manifests `1.0.0` et `1.1.0` restent lisibles. Ils produisent un rapport
-sans constat et une explication indiquant que cette absence ne prouve pas que
-le périmètre est sécurisé.
+## Copie à contrôler avant transmission
 
-## Version partageable
+**Écartez les anciennes copies.** Régénérez-les depuis le manifeste privé avec
+`--shareable`. Relisez le document avant de le transmettre. L’[archive
+privée](REPORT_PACK.md) et les journaux bruts doivent rester locaux.
 
-Le mode `--shareable` masque :
+Le masquage couvre les identifiants de l’audit, les cibles, les actifs,
+leurs adresses et leurs noms d’hôtes. Il remplace les identifiants de
+constats et de preuves par des alias. Il masque les chemins, la provenance
+détaillée et les empreintes des preuves.
 
-- l’identifiant du run ;
-- les cibles ;
-- les identifiants, adresses et noms d’hôtes des actifs ;
-- les chemins du manifest, des logs, des modules et des preuves ;
-- la provenance détaillée.
+Les valeurs sensibles connues sont aussi remplacées dans les titres, observations,
+impacts, remédiations et autres champs textuels. Le remplacement est littéral,
+insensible à la casse et couvre leur encodage URL simple. Une référence contenant
+une telle valeur est masquée entièrement et ne reste pas cliquable. Les références
+non concernées, les scores, les niveaux de gravité et les actions restent lisibles.
 
-Il ne tente pas de réécrire automatiquement les titres, observations, impacts,
-remédiations ou autres textes libres. Cette copie réduit l’exposition directe,
-mais ne remplace pas une revue humaine avant partage.
+Les alias sont déterministes pour un même ensemble d'identifiants et propres au
+rapport. Ils sont attribués après le masquage pour éviter les remplacements en
+cascade. Ils ne servent pas à comparer deux audits. Le manifeste source et les
+rapports privés restent complets. La politique est définie dans
+`core/report_privacy.jq` et les régressions dans `tests/test_report_privacy.py`.
 
-Le pack privé n’intègre pas automatiquement `report-shareable.html`.
+Une adresse absente des champs structurés, une autre notation IPv6, un
+encodage multiple, un secret ou une information métier peuvent rester dans
+un texte libre. Les champs d’affichage mal typés sont refusés.
 
 ## Accessibilité et impression
 
-- lien d’évitement ;
-- navigation interne ;
-- titres hiérarchiques ;
-- tableaux avec `caption` et en-têtes `scope` ;
-- libellés textuels en plus des couleurs ;
-- composants natifs `details/summary` utilisables au clavier ;
-- focus visible ;
-- reflow mobile sans dépendance JavaScript ;
-- thème clair/sombre selon le système ;
-- feuille d’impression A4 avec contrôle des sauts de page ;
-- contenu autonome utilisable pour l’impression ou l’enregistrement PDF du
-  navigateur.
+Le rapport détaillé propose un lien d’évitement, un sommaire, des titres
+hiérarchisés et des états en toutes lettres. Le focus est visible au
+clavier. Les noms longs reviennent à la ligne sur mobile. Les tableaux
+larges défilent indépendamment de la page. Les thèmes clair et sombre
+suivent les réglages du système.
+
+Dépliez les sections à conserver avant de lancer l’impression A4 ou
+l’enregistrement PDF dans le navigateur. Relisez aussi le document final.
+
+### Contrôle facultatif dans Chrome
+
+Avec Node.js, Playwright et Chrome disponibles, exécutez
+`node tests/browser/reports.cjs` depuis la racine du dépôt. La variable
+`CHROME_CHANNEL` permet de choisir un autre canal Chromium installé.
+Cette recette hors ligne génère les trois rapports depuis un exemple fictif,
+vérifie les largeurs de 320 à 1 280 pixels, les identifiants longs, le zoom
+CSS à 200 % et 400 %, le clavier, les contrastes et l’impression A4.
+Le zoom CSS ne reproduit pas toutes les fonctions du zoom du navigateur.
 
 ## Sécurité d'affichage
 
@@ -131,9 +105,4 @@ Les chemins de preuve restent du texte.
 
 Le rapport est un fichier statique local sans JavaScript ni feuille de style
 externe. Il ne lance aucun scan, ne contacte aucun service et ne dépend d’aucun
-backend.
-
-## Objectif
-
-Le rapport sert à décider, corriger et vérifier sans devoir ouvrir le JSON brut,
-tout en conservant la traçabilité technique.
+serveur.

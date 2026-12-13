@@ -85,7 +85,7 @@ est appelé en contournant la sélection normale, il écrit seulement une note d
 migration et se marque partiel. Le pack canonique reste :
 
 ```text
-output/<RUN_ID>/<RUN_ID>_report_pack.tar.gz
+output/<RUN_ID>/<RUN_ID>_PRIVATE_report_pack.tar.gz
 ```
 
 ## Compatibilité `1.1.0` vers `1.2.0`

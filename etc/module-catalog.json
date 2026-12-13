@@ -1,0 +1,265 @@
+{
+  "kind": "audit-suite.module-catalog",
+  "schema_version": "1.0.0",
+  "modules": [
+    {
+      "id": "10_network_discovery",
+      "name": "10_network_discovery.sh",
+      "path": "modules/10_network_discovery.sh",
+      "order": 10,
+      "display_name": "Découverte réseau",
+      "maturity": "experimental",
+      "selectable": true,
+      "capabilities": [
+        "host_discovery"
+      ],
+      "intrusiveness": "low",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Découverte Nmap uniquement ; un hôte silencieux ou filtré peut ne pas être observé.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "nmap"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "20_portscan_nmap",
+      "name": "20_portscan_nmap.sh",
+      "path": "modules/20_portscan_nmap.sh",
+      "order": 20,
+      "display_name": "Portscan Nmap",
+      "maturity": "experimental",
+      "selectable": true,
+      "capabilities": [
+        "tcp_port_scan",
+        "service_detection",
+        "udp_port_scan",
+        "os_detection"
+      ],
+      "intrusiveness": "high",
+      "privileges": [
+        "standard_user",
+        "raw_socket_optional"
+      ],
+      "limitations": "La couverture varie selon le profil, les filtres réseau et les privilèges ; sans sockets brutes, OS et UDP sont omis.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "nmap"
+        ],
+        "raw_socket_profiles": [
+          "full",
+          "stealth"
+        ],
+        "raw_socket_for_udp": true,
+        "degraded_fallback": "Repli sûr : scan TCP connect (-sT), sans détection OS, et UDP ignoré. Relancez avec les capacités réseau adaptées pour la couverture complète."
+      }
+    },
+    {
+      "id": "30_vuln_nmap_nse",
+      "name": "30_vuln_nmap_nse.sh",
+      "path": "modules/30_vuln_nmap_nse.sh",
+      "order": 30,
+      "display_name": "Nmap NSE Vuln",
+      "maturity": "experimental",
+      "selectable": true,
+      "capabilities": [
+        "nmap_nse_vulnerability_checks"
+      ],
+      "intrusiveness": "high",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Les scripts NSE peuvent produire des faux positifs ; leurs résultats exigent une validation humaine.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "nmap"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "40_service_enum",
+      "name": "40_service_enum.sh",
+      "path": "modules/40_service_enum.sh",
+      "order": 40,
+      "display_name": "Énumération services",
+      "maturity": "experimental",
+      "selectable": true,
+      "capabilities": [
+        "service_version_detection"
+      ],
+      "intrusiveness": "moderate",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Identification par sondes Nmap ; les bannières absentes ou trompeuses réduisent la confiance.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "nmap"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "50_snmp_enum",
+      "name": "50_snmp_enum.sh",
+      "path": "modules/50_snmp_enum.sh",
+      "order": 50,
+      "display_name": "SNMP — placeholder non disponible",
+      "maturity": "placeholder",
+      "selectable": false,
+      "capabilities": [],
+      "intrusiveness": "none",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Aucune énumération SNMP n’est implémentée ; le fichier est conservé comme emplacement de développement.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "snmpwalk"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "60_smb_enum",
+      "name": "60_smb_enum.sh",
+      "path": "modules/60_smb_enum.sh",
+      "order": 60,
+      "display_name": "Détection SMB",
+      "maturity": "partial",
+      "selectable": true,
+      "capabilities": [
+        "smb_port_detection"
+      ],
+      "intrusiveness": "low",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Détecte uniquement les ports SMB 139/445 ouverts ; aucune énumération de partages, comptes ou configuration.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "nmap"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "70_http_enum",
+      "name": "70_http_enum.sh",
+      "path": "modules/70_http_enum.sh",
+      "order": 70,
+      "display_name": "HTTP enum",
+      "maturity": "experimental",
+      "selectable": true,
+      "capabilities": [
+        "http_port_detection",
+        "web_fingerprinting"
+      ],
+      "intrusiveness": "moderate",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Empreinte WhatWeb sur les services 80/443 du périmètre, sans redirection ; couverture réduite des sites redirigés et des hôtes virtuels.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [
+          "whatweb",
+          "nmap"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "80_zeek",
+      "name": "80_zeek.sh",
+      "path": "modules/80_zeek.sh",
+      "order": 80,
+      "display_name": "Zeek — placeholder non disponible",
+      "maturity": "placeholder",
+      "selectable": false,
+      "capabilities": [],
+      "intrusiveness": "none",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Aucune capture ni analyse Zeek n’est implémentée ; le module reste désactivé.",
+      "skip_option": "OPTS_NO_ZEEK",
+      "requirements": {
+        "commands": [
+          "zeek"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "81_suricata",
+      "name": "81_suricata.sh",
+      "path": "modules/81_suricata.sh",
+      "order": 81,
+      "display_name": "Suricata — placeholder non disponible",
+      "maturity": "placeholder",
+      "selectable": false,
+      "capabilities": [],
+      "intrusiveness": "none",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Aucune capture ni analyse Suricata n’est implémentée ; le module reste désactivé.",
+      "skip_option": "OPTS_NO_SURICATA",
+      "requirements": {
+        "commands": [
+          "suricata"
+        ],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    },
+    {
+      "id": "90_report_pack",
+      "name": "90_report_pack.sh",
+      "path": "modules/90_report_pack.sh",
+      "order": 90,
+      "display_name": "Ancien pack rapport — obsolète",
+      "maturity": "deprecated",
+      "selectable": false,
+      "capabilities": [],
+      "intrusiveness": "none",
+      "privileges": [
+        "standard_user"
+      ],
+      "limitations": "Conservé pour compatibilité de chemin. Le pack canonique est créé après le manifest par bin/finalize_reports.sh.",
+      "skip_option": null,
+      "requirements": {
+        "commands": [],
+        "raw_socket_profiles": [],
+        "raw_socket_for_udp": false,
+        "degraded_fallback": null
+      }
+    }
+  ]
+}

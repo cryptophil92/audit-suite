@@ -10,16 +10,20 @@ import math
 import os
 import re
 import signal
+import stat
 import socket
 import subprocess
+import sys
 import threading
 import time
+from functools import lru_cache
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
+from history_store import RUN_ID_PATTERN, decode_json_object
 from version import APP_COMMIT, APP_VERSION
 
 REPO_DIR = Path(__file__).resolve().parent.parent
@@ -55,7 +59,6 @@ REPORT_CONTENT_SECURITY_POLICY = (
     "script-src 'none'; "
     "style-src 'unsafe-inline'"
 )
-RUN_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 REPORT_VARIANTS = {
     "private": {
         "filename": "report.html",
@@ -89,11 +92,23 @@ LOGGER = logging.getLogger("audit_suite.api")
 ROUTES: dict[str, list[str]] = {
     "/api/status": ["bash", "bin/status_json.sh"],
     "/api/modules": ["bash", "bin/modules_json.sh"],
-    "/api/history": ["bash", "bin/history_json.sh", "list"],
+    "/api/history": [sys.executable, "api/history_store.py"],
     "/api/history/paths": ["bash", "bin/history_json.sh", "paths"],
     "/api/latest": ["bash", "bin/history_json.sh", "latest"],
     "/api/snapshot": ["bash", "bin/api_snapshot_json.sh"],
 }
+
+
+@lru_cache(maxsize=1)
+def api_operations() -> dict[str, dict[str, Any]]:
+    """The OpenAPI document describes public operations, never executable commands."""
+    paths = json.loads(OPENAPI_SPEC.read_text(encoding="utf-8"))["paths"]
+    if not isinstance(paths, dict) or any(
+        not path.startswith("/api/") or list(methods) != ["get"]
+        for path, methods in paths.items()
+    ):
+        raise ValueError("invalid API paths")
+    return {path: operations["get"] for path, operations in paths.items()}
 
 
 def api_routes_payload(
@@ -102,47 +117,24 @@ def api_routes_payload(
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "kind": "audit-suite.api_routes",
-        "schema_version": "1.0.0",
+        "schema_version": "2.0.0",
         "limits": {
             "max_output_bytes": max_output_bytes,
             "timeout_override_seconds": timeout_override,
         },
-        "routes": [
-            {"method": "GET", "path": "/", "type": "html"},
-            {"method": "GET", "path": "/index.html", "type": "html"},
-            {"method": "GET", "path": "/app.js", "type": "javascript"},
-            {"method": "GET", "path": "/styles.css", "type": "css"},
-            {"method": "GET", "path": "/api/health", "type": "json"},
-            {"method": "GET", "path": "/api/status", "type": "json"},
-            {"method": "GET", "path": "/api/modules", "type": "json"},
-            {"method": "GET", "path": "/api/history", "type": "json"},
-            {"method": "GET", "path": "/api/history/paths", "type": "json"},
-            {"method": "GET", "path": "/api/latest", "type": "json"},
-            {
-                "method": "GET",
-                "path": "/api/run",
-                "type": "json",
-                "requires_query": ["run_id"],
-            },
-            {
-                "method": "GET",
-                "path": "/api/report",
-                "type": "html",
-                "requires_query": ["run_id", "kind"],
-            },
-            {"method": "GET", "path": "/api/snapshot", "type": "json"},
-            {
-                "method": "GET",
-                "path": "/api/plan",
-                "type": "json",
-                "requires_query": ["targets"],
-            },
-            {"method": "GET", "path": "/api/openapi.json", "type": "json"},
-            {"method": "GET", "path": "/api/routes", "type": "json"},
-        ],
+        "routes": [],
     }
-    for route in payload["routes"]:
-        path = route["path"]
+    for path, operation in api_operations().items():
+        params = [p for p in operation.get("parameters", []) if p["in"] == "query"]
+        route = {
+            "method": "GET",
+            "path": path,
+            "type": operation["x-response-type"],
+            "query": [p["name"] for p in params],
+            "requires_query": [p["name"] for p in params if p.get("required")],
+            "responses": sorted(operation["responses"]),
+        }
+        payload["routes"].append(route)
         if path in ROUTE_TIMEOUT_SECONDS:
             route["timeout_seconds"] = timeout_override or ROUTE_TIMEOUT_SECONDS[path]
     return payload
@@ -176,7 +168,7 @@ def terminate_process(process: subprocess.Popen[bytes]) -> None:
 
 def read_bounded_stream(
     stream: Any,
-    chunks: list[bytes],
+    chunks: list[bytes] | None,
     state: dict[str, int],
     state_lock: threading.Lock,
     limit_exceeded: threading.Event,
@@ -193,7 +185,8 @@ def read_bounded_stream(
                 remaining = max(0, max_output_bytes - state["captured_bytes"])
                 if remaining:
                     captured = chunk[:remaining]
-                    chunks.append(captured)
+                    if chunks is not None:
+                        chunks.append(captured)
                     state["captured_bytes"] += len(captured)
                 state["observed_bytes"] += len(chunk)
                 exceeded = state["observed_bytes"] > max_output_bytes
@@ -218,6 +211,7 @@ def run_json_command(
     max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
 ) -> tuple[int, dict[str, Any]]:
     env = os.environ.copy()
+    env["AUDIT_SUITE_PYTHON"] = sys.executable
     started_at = time.monotonic()
     popen_options: dict[str, Any] = {}
     if os.name == "posix":
@@ -235,7 +229,7 @@ def run_json_command(
             **popen_options,
         )
     except OSError as exc:
-        LOGGER.error("JSON command failed to start: command=%r error=%s", command, exc)
+        LOGGER.error("JSON command failed to start: errno=%s", exc.errno)
         return 127, {
             "kind": "audit-suite.api_error",
             "error": "command_start_failed",
@@ -246,7 +240,6 @@ def run_json_command(
     assert process.stdout is not None
     assert process.stderr is not None
     stdout_chunks: list[bytes] = []
-    stderr_chunks: list[bytes] = []
     state = {"captured_bytes": 0, "observed_bytes": 0}
     state_lock = threading.Lock()
     limit_exceeded = threading.Event()
@@ -268,7 +261,7 @@ def run_json_command(
             target=read_bounded_stream,
             args=(
                 process.stderr,
-                stderr_chunks,
+                None,  # Count stderr against the limit, without retaining its contents.
                 state,
                 state_lock,
                 limit_exceeded,
@@ -303,13 +296,11 @@ def run_json_command(
             stream.close()
 
     duration_ms = round((time.monotonic() - started_at) * 1000)
-    stdout = b"".join(stdout_chunks).decode("utf-8", errors="replace")
-    stderr = b"".join(stderr_chunks).decode("utf-8", errors="replace")
+    stdout = b"".join(stdout_chunks)
 
     if timed_out:
         LOGGER.error(
-            "JSON command timed out: command=%r timeout_seconds=%s",
-            command,
+            "JSON command timed out: timeout_seconds=%s",
             timeout_seconds,
         )
         return 124, {
@@ -322,8 +313,7 @@ def run_json_command(
 
     if limit_exceeded.is_set():
         LOGGER.error(
-            "JSON command output limit exceeded: command=%r max_output_bytes=%d",
-            command,
+            "JSON command output limit exceeded: max_output_bytes=%d",
             max_output_bytes,
         )
         return 125, {
@@ -336,10 +326,9 @@ def run_json_command(
 
     if process.returncode != 0:
         LOGGER.error(
-            "JSON command failed: command=%r returncode=%d stderr=%s",
-            command,
+            "JSON command failed: returncode=%d duration_ms=%d",
             process.returncode,
-            stderr.strip(),
+            duration_ms,
         )
         return process.returncode, {
             "kind": "audit-suite.api_error",
@@ -349,9 +338,9 @@ def run_json_command(
         }
 
     try:
-        return 0, json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        LOGGER.error("JSON command returned invalid JSON: command=%r error=%s", command, exc)
+        return 0, decode_json_object(stdout)
+    except (ValueError, RecursionError) as exc:
+        LOGGER.error("JSON command returned invalid JSON: %s", type(exc).__name__)
         return 1, {
             "kind": "audit-suite.api_error",
             "error": "invalid_command_output",
@@ -368,6 +357,43 @@ def command_error_status(
     if payload.get("error") == "output_limit_exceeded":
         return HTTPStatus.BAD_GATEWAY
     return fallback
+
+
+def validate_query(path: str, query: dict[str, list[str]]) -> dict[str, Any] | None:
+    """Check the scalar subset of OpenAPI used here before spawning a command."""
+    params = api_operations()[path].get("parameters", [])
+    expected = {p["name"]: p for p in params}
+    for key, values in query.items():
+        error = "invalid_query_param"
+        if key in expected and len(values) == 1:
+            value = values[0]
+            schema = expected[key]["schema"]
+            valid = bool(value.strip()) and "\x00" not in value
+            if key == "run_id":
+                valid = valid and valid_run_id(value)
+                error = "invalid_run_id"
+            elif key == "kind" and path == "/api/report":
+                error = "invalid_report_kind"
+            elif key == "cursor":
+                error = "invalid_cursor"
+            if "pattern" in schema:
+                valid = valid and bool(re.fullmatch(schema["pattern"], value))
+            if "enum" in schema:
+                valid = valid and value in schema["enum"]
+            if schema["type"] == "integer":
+                valid = (
+                    valid and bool(re.fullmatch("[1-9][0-9]?", value))
+                    and schema["minimum"] <= int(value) <= schema["maximum"]
+                )
+            if schema["type"] == "boolean":
+                valid = valid and value.lower() in {"1", "true", "yes", "on", "0", "false", "no", "off"}
+            if valid:
+                continue
+        return {"kind": "audit-suite.api_error", "error": error, "param": key}
+    for name, param in expected.items():
+        if param.get("required") and name not in query:
+            return {"kind": "audit-suite.api_error", "error": "missing_query_param", "param": name}
+    return None
 
 
 def first_query_value(query: dict[str, list[str]], key: str, default: str = "") -> str:
@@ -399,40 +425,138 @@ def load_verified_manifest(
 ) -> tuple[dict[str, Any] | None, Path | None, str | None]:
     if not valid_run_id(run_id):
         return None, None, "invalid_run_id"
-
-    output_root = (REPO_DIR / "output").resolve()
-    run_dir = (output_root / run_id).resolve()
-    if run_dir.parent != output_root or not resolved_path_within(run_dir, output_root):
-        return None, None, "unsafe_run_path"
-
+    # Keep the lexical path: resolving symlinks here would hide them from
+    # the descriptor walk below.
+    run_dir = Path(os.path.abspath(REPO_DIR / "output" / run_id))
     manifest_value = history_entry.get("manifest_path")
     if not isinstance(manifest_value, str) or not manifest_value:
         return None, run_dir, "manifest_path_missing"
-
     manifest_path = Path(manifest_value)
     if not manifest_path.is_absolute():
         manifest_path = REPO_DIR / manifest_path
-    manifest_path = manifest_path.resolve()
-    expected_manifest = (run_dir / "manifest.json").resolve()
-    if (
-        expected_manifest.parent != run_dir
-        or not resolved_path_within(expected_manifest, run_dir)
-        or manifest_path != expected_manifest
-    ):
+    if Path(os.path.abspath(manifest_path)) != run_dir / "manifest.json":
         return None, run_dir, "unsafe_manifest_path"
-    if not manifest_path.is_file():
-        return None, run_dir, "manifest_missing"
-
+    body, error = read_manifest_descriptor(run_dir)
+    if error is not None or body is None:
+        return None, run_dir, error or "invalid_manifest"
     try:
-        if manifest_path.stat().st_size > DEFAULT_MAX_OUTPUT_BYTES:
-            return None, run_dir, "manifest_too_large"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        manifest = decode_json_object(body)
+    except (ValueError, RecursionError):
         return None, run_dir, "invalid_manifest"
-
-    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
+    if manifest.get("run_id") != run_id:
         return None, run_dir, "manifest_run_mismatch"
+    # Structured findings first appeared in 1.2. Older manifests can legitimately
+    # lack both fields. Never turn a truncated 1.2 document into a zero-finding run.
+    if manifest.get("schema_version") == "1.2.0":
+        summary = manifest.get("summary")
+        counts = summary.get("findings") if isinstance(summary, dict) else None
+        total = counts.get("total_count") if isinstance(counts, dict) else None
+        findings = manifest.get("findings")
+        if (
+            type(total) is not int or not isinstance(findings, list)
+            or total != len(findings) or any(not isinstance(item, dict) for item in findings)
+        ):
+            return None, run_dir, "invalid_manifest"
     return manifest, run_dir, None
+
+
+def regular_file_size(path: Path, maximum: int) -> tuple[int | None, str | None]:
+    try:
+        file_status = path.lstat()
+    except FileNotFoundError:
+        return None, "report_missing"
+    except OSError:
+        return None, "report_unreadable"
+    if path.is_symlink() or not stat.S_ISREG(file_status.st_mode):
+        return None, "unsafe_report_type"
+    if file_status.st_size > maximum:
+        return file_status.st_size, "report_too_large"
+    return file_status.st_size, None
+
+
+def _descriptor_identity(file_status: os.stat_result) -> tuple[int, int, int, int, int]:
+    return (
+        file_status.st_dev,
+        file_status.st_ino,
+        file_status.st_size,
+        file_status.st_mtime_ns,
+        file_status.st_ctime_ns,
+    )
+
+
+def _read_bounded_descriptor(
+    run_dir: Path,
+    filename: str,
+    maximum: int,
+    label: str,
+) -> tuple[bytes | None, str | None]:
+    # O_PATH inspects the inode without opening a device/FIFO for I/O.
+    # Fail closed if Linux descriptor/procfs semantics are unavailable.
+    if not hasattr(os, "O_PATH"):
+        return None, f"{label}_safe_open_unsupported"
+    if not filename or filename in {".", ".."} or Path(filename).name != filename:
+        return None, f"unsafe_{label}_path"
+    descriptor = pinned = directory = -1
+    try:
+        directory_flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        directory = os.open("/", directory_flags)
+        for component in Path(os.path.abspath(run_dir)).parts[1:]:
+            child = os.open(component, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        pinned = os.open(
+            filename, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory
+        )
+        before = os.fstat(pinned)
+        if not stat.S_ISREG(before.st_mode):
+            return None, f"unsafe_{label}_type"
+        if before.st_size > maximum:
+            return None, f"{label}_too_large"
+
+        # Reopen the checked inode, never the untrusted pathname. Following
+        # this kernel-owned procfs link is intentional; the pinned FD stays open.
+        descriptor = os.open(
+            f"/proc/self/fd/{pinned}", os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+        )
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or _descriptor_identity(before) != _descriptor_identity(opened):
+            return None, f"{label}_changed_during_open"
+        chunks: list[bytes] = []
+        remaining = opened.st_size
+        while remaining:
+            chunk = os.read(descriptor, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        body = b"".join(chunks)
+        after = os.fstat(descriptor)
+        if len(body) != opened.st_size or _descriptor_identity(opened) != _descriptor_identity(after):
+            return None, f"{label}_changed_during_read"
+        return body, None
+    except FileNotFoundError:
+        return None, f"{label}_missing"
+    except (OSError, ValueError):
+        return None, f"{label}_unavailable"
+    finally:
+        for fd in (descriptor, pinned, directory):
+            if fd >= 0:
+                os.close(fd)
+
+
+def read_manifest_descriptor(
+    run_dir: Path, maximum: int = DEFAULT_MAX_OUTPUT_BYTES
+) -> tuple[bytes | None, str | None]:
+    return _read_bounded_descriptor(run_dir, "manifest.json", maximum, "manifest")
+
+
+def read_report_descriptor(
+    run_dir: Path, filename: str, maximum: int = DEFAULT_MAX_REPORT_BYTES
+) -> tuple[bytes | None, str | None]:
+    if filename not in {item["filename"] for item in REPORT_VARIANTS.values()}:
+        return None, "invalid_report_kind"
+
+    return _read_bounded_descriptor(run_dir, filename, maximum, "report")
 
 
 def report_inventory(run_id: str, run_dir: Path | None) -> list[dict[str, Any]]:
@@ -443,23 +567,10 @@ def report_inventory(run_id: str, run_dir: Path | None) -> list[dict[str, Any]]:
         size_bytes = None
         unavailable_reason = "manifest_unavailable"
         if report_path is not None:
-            try:
-                resolved_report = report_path.resolve()
-                if (
-                    resolved_report.parent == run_dir
-                    and resolved_path_within(resolved_report, run_dir)
-                    and resolved_report.is_file()
-                ):
-                    size_bytes = resolved_report.stat().st_size
-                    if size_bytes <= DEFAULT_MAX_REPORT_BYTES:
-                        available = True
-                        unavailable_reason = None
-                    else:
-                        unavailable_reason = "report_too_large"
-                else:
-                    unavailable_reason = "report_missing"
-            except OSError:
-                unavailable_reason = "report_unreadable"
+            size_bytes, unavailable_reason = regular_file_size(
+                report_path, DEFAULT_MAX_REPORT_BYTES
+            )
+            available = unavailable_reason is None
 
         item: dict[str, Any] = {
             "kind": kind,
@@ -566,13 +677,10 @@ def enrich_run_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_plan_command(query: dict[str, list[str]]) -> tuple[list[str] | None, dict[str, Any] | None]:
+    error = validate_query("/api/plan", query)
+    if error is not None:
+        return None, error
     targets = first_query_value(query, "targets")
-    if not targets:
-        return None, {
-            "kind": "audit-suite.api_error",
-            "error": "missing_query_param",
-            "param": "targets",
-        }
 
     command = [
         "bash",
@@ -604,10 +712,16 @@ def build_plan_command(query: dict[str, list[str]]) -> tuple[list[str] | None, d
 class AuditSuiteHandler(BaseHTTPRequestHandler):
     server_version = f"AuditSuiteReadOnlyAPI/{APP_VERSION}"
 
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        # The default request line contains targets, IDs and history cursors.
+        if not getattr(self.server, "quiet", False):
+            status = int(code) if isinstance(code, int) else "-"
+            super().log_message("Local API response: HTTP %s", status)
+
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        if getattr(self.server, "quiet", False):
-            return
-        super().log_message(format, *args)
+        # The standard server also interpolates malformed requests into errors.
+        if not getattr(self.server, "quiet", False):
+            super().log_message("Local API request error")
 
     def _write_security_headers(self, csp: str = CONTENT_SECURITY_POLICY) -> None:
         self.send_header("Content-Security-Policy", csp)
@@ -655,7 +769,7 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
 
     def _write_openapi(self) -> None:
         if not OPENAPI_SPEC.is_file():
-            LOGGER.error("OpenAPI document is missing: path=%s", OPENAPI_SPEC)
+            LOGGER.error("OpenAPI document is missing")
             self._write_json(
                 HTTPStatus.NOT_FOUND,
                 {
@@ -669,9 +783,7 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
             payload = json.loads(OPENAPI_SPEC.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             LOGGER.error(
-                "OpenAPI document could not be loaded: path=%s error=%s",
-                OPENAPI_SPEC,
-                exc,
+                "OpenAPI document could not be loaded: %s", type(exc).__name__,
             )
             self._write_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -708,25 +820,11 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _write_report(self, report_path: Path, filename: str) -> None:
-        try:
-            size_bytes = report_path.stat().st_size
-            if size_bytes > DEFAULT_MAX_REPORT_BYTES:
-                self._write_json(
-                    HTTPStatus.BAD_GATEWAY,
-                    {
-                        "kind": "audit-suite.api_error",
-                        "error": "report_too_large",
-                    },
-                )
-                return
-            body = report_path.read_bytes()
-        except OSError:
+        body, error = read_report_descriptor(report_path.parent, report_path.name)
+        if error is not None or body is None:
             self._write_json(
-                HTTPStatus.NOT_FOUND,
-                {
-                    "kind": "audit-suite.api_error",
-                    "error": "report_unavailable",
-                },
+                HTTPStatus.BAD_GATEWAY if error == "report_too_large" else HTTPStatus.NOT_FOUND,
+                {"kind": "audit-suite.api_error", "error": error or "report_unavailable"},
             )
             return
 
@@ -748,6 +846,32 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
             asset_path, content_type = asset
             self._write_static(HTTPStatus.OK, asset_path, content_type)
             return
+
+        try:
+            query = parse_qs(parsed_url.query, keep_blank_values=True, max_num_fields=16)
+        except ValueError:
+            self._write_json(HTTPStatus.BAD_REQUEST, {
+                "kind": "audit-suite.api_error", "error": "invalid_query",
+            })
+            return
+        try:
+            operations = api_operations()
+        except (OSError, ValueError, KeyError, TypeError):
+            LOGGER.error("Cannot load API operation catalogue")
+            self._write_json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                "kind": "audit-suite.api_error", "error": "invalid_openapi_document",
+            })
+            return
+        if path not in operations:
+            self._write_json(HTTPStatus.NOT_FOUND, {
+                "kind": "audit-suite.api_error", "error": "not_found", "path": path,
+            })
+            return
+        if path != "/api/plan":
+            error = validate_query(path, query)
+            if error is not None:
+                self._write_json(HTTPStatus.BAD_REQUEST, error)
+                return
 
         if path == "/api/routes":
             self._write_json(
@@ -779,7 +903,7 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/plan":
-            command, error_payload = build_plan_command(parse_qs(parsed_url.query))
+            command, error_payload = build_plan_command(query)
             if error_payload is not None or command is None:
                 self._write_json(HTTPStatus.BAD_REQUEST, error_payload or {})
                 return
@@ -798,28 +922,14 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
             return
 
         if path in {"/api/run", "/api/report"}:
-            query = parse_qs(parsed_url.query)
             run_id = first_query_value(query, "run_id")
-            if not run_id:
-                self._write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {
-                        "kind": "audit-suite.api_error",
-                        "error": "missing_query_param",
-                        "param": "run_id",
-                    },
-                )
+            report_kind = first_query_value(query, "kind")
+            # Keep safety checks independent of the descriptive OpenAPI document.
+            if not valid_run_id(run_id) or (path == "/api/report" and report_kind not in REPORT_VARIANTS):
+                self._write_json(HTTPStatus.BAD_REQUEST, {
+                    "kind": "audit-suite.api_error", "error": "invalid_query_param",
+                })
                 return
-            if not valid_run_id(run_id):
-                self._write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {
-                        "kind": "audit-suite.api_error",
-                        "error": "invalid_run_id",
-                    },
-                )
-                return
-
             timeout_seconds, max_output_bytes = self._command_limits(path)
             returncode, payload = run_json_command(
                 ["bash", "bin/history_json.sh", "run", run_id],
@@ -838,16 +948,6 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
                 self._write_json(HTTPStatus.OK, detail)
                 return
 
-            report_kind = first_query_value(query, "kind")
-            if report_kind not in REPORT_VARIANTS:
-                self._write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {
-                        "kind": "audit-suite.api_error",
-                        "error": "invalid_report_kind",
-                    },
-                )
-                return
             if not detail.get("found"):
                 self._write_json(
                     HTTPStatus.NOT_FOUND,
@@ -904,13 +1004,23 @@ class AuditSuiteHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/history":
+            command = command.copy()
+            for name in ("limit", "cursor"):
+                if name in query:
+                    command.extend([f"--{name}", query[name][0]])
+
         timeout_seconds, max_output_bytes = self._command_limits(path)
         returncode, payload = run_json_command(
             command,
             timeout_seconds=timeout_seconds,
             max_output_bytes=max_output_bytes,
         )
-        if returncode == 0:
+        if path == "/api/history" and payload.get("error") == "invalid_cursor":
+            self._write_json(HTTPStatus.BAD_REQUEST, payload)
+        elif path == "/api/history" and payload.get("available") is False:
+            self._write_json(HTTPStatus.SERVICE_UNAVAILABLE, payload)
+        elif returncode == 0:
             self._write_json(HTTPStatus.OK, payload)
         else:
             self._write_json(

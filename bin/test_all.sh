@@ -25,6 +25,36 @@ if [[ -z "$PYTHON_COMMAND" ]]; then
   fi
 fi
 
+# Keep fixtures, generated files and history away from the operator's results.
+# A custom discovery directory is reserved for the runner's self-tests.
+if [[ "$TEST_ROOT" == "$REPO_DIR/tests" ]]; then
+  umask 077
+  if [[ -e "$REPO_DIR/.git" ]]; then
+    tracked="$(git -C "$REPO_DIR" ls-files -- output logs tmp history)"
+    if [[ -n "$tracked" ]]; then
+      echo '[FAIL] runtime files are tracked in the source checkout' >&2
+      exit 1
+    fi
+  fi
+  sandbox="$(mktemp -d /tmp/audit-suite-tests.XXXXXXXX)"
+  trap 'rm -rf -- "$sandbox"' EXIT
+  sandbox="$(cd "$sandbox" && pwd -P)"
+  mkdir -p "$sandbox/repo" "$sandbox/tmp"
+  (
+    cd "$REPO_DIR"
+    find api bin core etc modules schemas tests ui web docs .github audit.sh VERSION .nvmrc .python-version .gitignore README.md \
+      -type f ! -name '*.pyc' -print0 | xargs -0 cp --parents -t "$sandbox/repo" --
+  )
+  REPO_DIR="$sandbox/repo"
+  TEST_ROOT="$REPO_DIR/tests"
+  SMOKE_SCRIPT="${AUDIT_SUITE_SMOKE_SCRIPT:-$REPO_DIR/bin/smoke_local.sh}"
+  cd "$REPO_DIR"
+  mkdir -p output logs tmp history
+  export TMPDIR="$sandbox/tmp"
+  unset AUDIT_HISTORY_DIR SMOKE_HISTORY_DIR SMOKE_TARGET SMOKE_RUN_ID GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  export GIT_CEILING_DIRECTORIES="$sandbox"
+fi
+
 mapfile -d '' -t test_files < <(
   find "$TEST_ROOT" -maxdepth 1 -type f \
     \( -name 'test_*.sh' -o -name 'test_*.py' \) \
@@ -35,6 +65,13 @@ mapfile -d '' -t test_files < <(
 if (( ${#test_files[@]} == 0 )); then
   printf '[FAIL] no test_*.sh or test_*.py file found in %s\n' "$TEST_ROOT" >&2
   exit 1
+fi
+
+if [[ "${AUDIT_SUITE_SHUFFLE:-0}" == 1 ]]; then
+  shuffled="$(mktemp)"
+  printf '%s\0' "${test_files[@]}" | shuf -z > "$shuffled"
+  mapfile -d '' -t test_files < "$shuffled"
+  rm -f -- "$shuffled"
 fi
 
 total=0

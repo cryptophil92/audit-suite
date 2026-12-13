@@ -4,12 +4,13 @@
 set -Eeuo pipefail
 
 INSTALL_MISSING=0
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 CORE_DEPS=( jq timeout tar gzip )
 ENVIRONMENT_DEPS=( ip )
 API_DEPS=( python3 )
-MODULE_DEPS=( nmap snmpwalk whatweb zeek suricata )
-OPTIONAL_DEPS=( tmux whiptail zenity fzf arp-scan fping sslscan nuclei )
+MODULE_DEPS=( nmap whatweb )
+OPTIONAL_DEPS=( tmux whiptail zenity fzf )
 
 usage() {
   cat <<'EOF'
@@ -20,8 +21,8 @@ Options:
   -h, --help   Affiche cette aide.
 
 Par défaut, ce script vérifie uniquement les dépendances et n'installe rien.
-Seules les commandes du socle moteur sont bloquantes. Les autres capacités
-indiquent le module, l'API ou le confort qui sera indisponible.
+Les commandes du socle et les versions contrôlées sont bloquantes.
+Les autres capacités indiquent le module, l'API ou le confort qui sera indisponible.
 EOF
 }
 
@@ -103,5 +104,22 @@ if (( ${#missing_core[@]} > 0 )); then
   fi
 fi
 
-echo "[PRÊT] Diagnostic terminé. Les outils absents hors socle produiront un mode dégradé ou un skip explicite."
+for dep in "${CORE_DEPS[@]}"; do
+  if ! command -v "$dep" >/dev/null 2>&1; then
+    echo "[ARRÊT] Socle moteur incomplet après installation: $dep" >&2
+    exit 1
+  fi
+done
+
+if command -v python3 >/dev/null 2>&1; then
+  if ! python3 "$SCRIPT_DIR/check_toolchain.py"; then
+    echo '[ARRÊT] Versions sous le seuil revu ou non vérifiables. Voir docs/DEPENDENCY_MAINTENANCE.md.' >&2
+    exit 1
+  fi
+else
+  echo '[ARRÊT] Python 3 manque pour contrôler les versions du socle.' >&2
+  exit 1
+fi
+
+echo "[SOCLE] Commandes de base présentes. Vérifiez séparément les outils et droits requis par les contrôles choisis."
 exit 0

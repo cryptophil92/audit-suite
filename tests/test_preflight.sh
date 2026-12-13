@@ -44,7 +44,26 @@ printf '%s\n' "$degraded_output" | grep -Fq \
 printf '%s\n' "$degraded_output" | grep -Fq \
   '[IGNORÉ] HTTP enum : commande(s) manquante(s) : whatweb.'
 printf '%s\n' "$degraded_output" | grep -Fq \
-  '[PRÊT] Le lancement peut continuer avec les limites annoncées ci-dessus.'
+  '[LIMITÉ] Couverture partielle.'
+grep -Fq 'Résumé : 0 prêt(s), 1 dégradé(s), 1 ignoré(s)' <<< "$degraded_output"
+
+if empty_output="$(
+  AUDIT_PREFLIGHT_FORCE_MISSING_COMMANDS="nmap ip" \
+  AUDIT_PREFLIGHT_FORCE_RAW_SOCKET=0 \
+  preflight_run "10_network_discovery.sh" execute
+)"; then
+  printf '[FAIL] preflight accepted zero runnable checks\n' >&2
+  exit 1
+fi
+grep -Fq '[INDISPONIBLE] Aucun contrôle réalisable.' <<< "$empty_output"
+[[ "$empty_output" != *'[PRÊT]'* ]]
+
+ready_output="$(
+  AUDIT_PREFLIGHT_FORCE_AVAILABLE_COMMANDS="jq timeout tar gzip nmap" \
+  AUDIT_PREFLIGHT_FORCE_RAW_SOCKET=1 \
+  preflight_run "10_network_discovery.sh" execute
+)"
+grep -Fq '[PRÊT]' <<< "$ready_output"
 
 partial_output="$(
   AUDIT_PREFLIGHT_FORCE_AVAILABLE_COMMANDS="jq timeout tar gzip nmap" \

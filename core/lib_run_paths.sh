@@ -21,12 +21,12 @@ validate_run_paths_available() {
   output_path="$(run_output_path "$run_id")"
   log_path="$(run_log_path "$run_id")"
 
-  if [[ -e "$output_path" ]]; then
+  if [[ -e "$output_path" || -L "$output_path" ]]; then
     echo "Chemin déjà existant: $output_path" >&2
     conflict=1
   fi
 
-  if [[ -e "$log_path" ]]; then
+  if [[ -e "$log_path" || -L "$log_path" ]]; then
     echo "Chemin déjà existant: $log_path" >&2
     conflict=1
   fi

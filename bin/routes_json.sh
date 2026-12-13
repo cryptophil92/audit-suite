@@ -20,28 +20,19 @@ require_jq() {
 }
 
 emit_routes_json() {
-  jq -n \
-    --arg kind "audit-suite.routes" \
-    --arg schema_version "1.0.0" \
-    '{
-      kind: $kind,
-      schema_version: $schema_version,
-      routes: [
-        {method: "GET", path: "/", type: "html"},
-        {method: "GET", path: "/index.html", type: "html"},
-        {method: "GET", path: "/api/health", type: "json"},
-        {method: "GET", path: "/api/status", type: "json"},
-        {method: "GET", path: "/api/modules", type: "json"},
-        {method: "GET", path: "/api/history", type: "json"},
-        {method: "GET", path: "/api/latest", type: "json"},
-        {method: "GET", path: "/api/run", type: "json", requires_query: ["run_id"]},
-        {method: "GET", path: "/api/report", type: "html", requires_query: ["run_id", "kind"]},
-        {method: "GET", path: "/api/snapshot", type: "json"},
-        {method: "GET", path: "/api/plan", type: "json", requires_query: ["targets"]},
-        {method: "GET", path: "/api/openapi.json", type: "json"},
-        {method: "GET", path: "/api/routes", type: "json"}
-      ]
-    }'
+  local script_dir
+  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  cd "$script_dir/.."
+  jq '{
+    kind: "audit-suite.routes",
+    schema_version: "2.0.0",
+    routes: [.paths | to_entries[] | .key as $path | .value.get | {
+      method: "GET", path: $path, type: .["x-response-type"],
+      query: [.parameters[]? | select(.in == "query") | .name],
+      requires_query: [.parameters[]? | select(.in == "query" and .required) | .name],
+      responses: (.responses | keys)
+    }]
+  }' api/openapi.json
 }
 
 case "${1:-}" in

@@ -5,6 +5,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_DIR"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
 
 version_json="$(bash bin/version_json.sh)"
 expected_version="$(tr -d '\r\n' < VERSION)"
@@ -17,12 +19,11 @@ printf '%s\n' "$version_json" | jq -e --arg commit "$expected_commit" '.commit =
 
 [[ "$(bash audit.sh --version)" == "AUDIT-SUITE $expected_version ($expected_commit)" ]]
 
-if bash bin/version_json.sh --unknown >/tmp/version-json.out 2>/tmp/version-json.err; then
+if bash bin/version_json.sh --unknown >"$work/version-json.out" 2>"$work/version-json.err"; then
   echo 'unknown option accepted' >&2
   exit 1
 fi
 
-grep -q 'Option inconnue' /tmp/version-json.err
-rm -f /tmp/version-json.out /tmp/version-json.err
+grep -q 'Option inconnue' "$work/version-json.err"
 
 printf '[OK] version JSON tests passed\n'

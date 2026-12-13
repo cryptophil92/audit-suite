@@ -188,7 +188,7 @@ if (( medium_offset >= informational_offset )); then
   exit 1
 fi
 
-grep -q 'Version partageable · identifiants masqués' "$shareable_report_path"
+grep -q 'Copie à contrôler avant transmission' "$shareable_report_path"
 grep -q 'RAPPORT_PARTAGEABLE' "$shareable_report_path"
 grep -q 'Périmètre 1' "$shareable_report_path"
 grep -q 'Actif 1' "$shareable_report_path"
@@ -225,7 +225,39 @@ bash bin/report_html.sh --technical "$TMP_ROOT/technical-manifest.json" >/dev/nu
 [[ -f "$TMP_ROOT/report-technical.html" ]]
 grep -q 'Rapport AUDIT-SUITE' "$TMP_ROOT/report-technical.html"
 
-if find "$TMP_ROOT" -type f \( -name '*.manifest.tmp' -o -name '*.renderer.tmp' -o -name '*.html.tmp' \) | grep -q .; then
+# Un ancien succès ne signifie pas que tous les contrôles ont abouti.
+jq '.summary = {status:"success",module_count:6,skipped_count:5,success_count:1}
+    | .modules = [.modules[0]] + [range(5) | {id: tostring, status:"skipped"}]' \
+  "$manifest_path" > "$TMP_ROOT/skipped.json"
+for mode in private shareable technical; do
+  report="$TMP_ROOT/skipped-$mode.html"
+  bash bin/report_html.sh "--$mode" "$TMP_ROOT/skipped.json" "$report" >/dev/null
+  grep -q '1 sur 6 terminé' "$report"
+  grep -iq 'ignorés</div><div class="value">5</div>' "$report"
+  grep -q 'tabindex="0"' "$report"
+  if [[ "$mode" != technical ]]; then
+    grep -q 'La couverture est incomplète' "$report"
+    grep -q '.badge.severity-informational' "$report"
+  fi
+done
+jq '.summary.status = "interrupted"' "$manifest_path" > "$TMP_ROOT/interrupted.json"
+report_html_generate "$TMP_ROOT/interrupted.json" "$TMP_ROOT/interrupted.html" >/dev/null
+grep -q 'Interrompu' "$TMP_ROOT/interrupted.html"
+grep -q 'a été interrompu' "$TMP_ROOT/interrupted.html"
+
+# Chaque échec de validation doit préserver le résultat déjà publié, même
+# lorsque la fonction est directement appelée depuis une condition Bash.
+echo 'previous' > "$TMP_ROOT/previous.html"
+for invalid in '.summary.findings.total_count += 1' '.findings[0].severity = "bad"' '., .'; do
+  jq "$invalid" "$premium_manifest_path" > "$TMP_ROOT/invalid.json"
+  if report_html_generate "$TMP_ROOT/invalid.json" "$TMP_ROOT/previous.html" 2>/dev/null; then
+    echo "Expected validation failure for $invalid" >&2
+    exit 1
+  fi
+  grep -qx previous "$TMP_ROOT/previous.html"
+done
+
+if find "$TMP_ROOT" -type f -name '*.tmp.*' | grep -q .; then
   echo 'Temporary premium report files were not cleaned up' >&2
   exit 1
 fi
