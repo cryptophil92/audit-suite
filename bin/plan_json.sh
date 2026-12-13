@@ -18,7 +18,7 @@ source "core/lib_run_paths.sh"
 
 usage_plan_json() {
   cat <<'EOF'
-Usage: bash bin/plan_json.sh --targets <cidr[,cidr...]> [options]
+Usage: bash bin/plan_json.sh --targets <cidr[,cidr...]> --categories <module[,module...]|all> [options]
 
 Options:
   --profile <fast|full|stealth>
@@ -80,7 +80,7 @@ emit_plan_json() {
       schema_version: $schema_version,
       run_id: $run_id,
       profile: $profile,
-      targets: ($targets | split(",") | map(select(length > 0))),
+      targets: ($targets | split(" ") | map(select(length > 0))),
       categories: $categories,
       selected_modules: ($selected_modules | split(" ") | map(select(length > 0))),
       options: {
@@ -124,11 +124,9 @@ if ! TARGETS="$(validate_targets "$TARGETS" "$ALLOW_PUBLIC")"; then
   exit 1
 fi
 
-CATEGORIES="$AUDIT_ARG_CATEGORIES"
-[[ -z "${CATEGORIES:-}" ]] && CATEGORIES="all"
-CATEGORIES="$(normalize_csv_to_commas "$CATEGORIES")"
+CATEGORIES="$(normalize_csv_to_commas "$AUDIT_ARG_CATEGORIES")"
 
-if ! validate_selected_modules "$CATEGORIES"; then
+if ! SELECTED="$(selected_modules_to_runner_args "$CATEGORIES")"; then
   echo "Sélection de modules invalide." >&2
   exit 1
 fi
@@ -140,6 +138,6 @@ OPTS_NO_UDP=0; OPTS_NO_ZEEK=0; OPTS_NO_SURICATA=0
 [[ "$OPTS" == *"no-suricata"* ]] && OPTS_NO_SURICATA=1
 
 RUN_ID="$(resolve_plan_run_id)"
-SELECTED="$(selected_modules_to_runner_args "$CATEGORIES")"
+validate_run_paths_available "$RUN_ID"
 
 emit_plan_json "$RUN_ID" "$PROFILE" "$TARGETS" "$CATEGORIES" "$SELECTED" "$OPTS" "$ALLOW_PUBLIC" "$OPTS_NO_UDP" "$OPTS_NO_ZEEK" "$OPTS_NO_SURICATA"

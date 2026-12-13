@@ -3,6 +3,9 @@
 # @version 0.2.2
 # shellcheck disable=SC2034,SC2153,SC2154
 set -Eeuo pipefail
+
+# shellcheck source=../core/lib_network.sh
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/core/lib_network.sh"
 MOD_ID="20_portscan_nmap"
 MOD_NAME="Portscan Nmap"
 MOD_PRIO=20
@@ -27,24 +30,24 @@ mod_run(){
   local -a targets=()
 
   mkdir -p "$out"
-  read -r -a targets <<< "$TARGETS"
+  network_targets targets || return 2
 
   case "$PROFILE" in
-    fast) nmap -Pn -T4 --top-ports 200 -sV -oA "$out/fast" "${targets[@]}" ;;
+    fast) nmap -n -Pn -T4 --top-ports 200 -sV -oA "$out/fast" "${targets[@]}" ;;
     full)
       if [[ "$raw_socket_available" == "1" ]]; then
-        nmap -Pn -T4 -p- -sS -sV -O -oA "$out/full" "${targets[@]}"
+        nmap -n -Pn -T4 -p- -sS -sV -O -oA "$out/full" "${targets[@]}"
       else
         module_mark_partial "raw socket unavailable: TCP connect fallback; OS detection and UDP skipped"
-        nmap -Pn -T4 -p- -sT -sV -oA "$out/full" "${targets[@]}"
+        nmap -n -Pn -T4 -p- -sT -sV -oA "$out/full" "${targets[@]}"
       fi
       ;;
     stealth)
       if [[ "$raw_socket_available" == "1" ]]; then
-        nmap -Pn -T2 --top-ports 100 -sS -oA "$out/stealth" "${targets[@]}"
+        nmap -n -Pn -T2 --top-ports 100 -sS -oA "$out/stealth" "${targets[@]}"
       else
         module_mark_partial "raw socket unavailable: TCP connect fallback; UDP skipped"
-        nmap -Pn -T2 --top-ports 100 -sT -oA "$out/stealth" "${targets[@]}"
+        nmap -n -Pn -T2 --top-ports 100 -sT -oA "$out/stealth" "${targets[@]}"
       fi
       ;;
     *)
@@ -54,7 +57,7 @@ mod_run(){
   esac
 
   if [[ "${OPTS_NO_UDP:-0}" != 1 && "$raw_socket_available" == "1" ]]; then
-    if nmap -sU --top-ports 50 -oA "$out/udp_top" "${targets[@]}"; then
+    if nmap -n -sU --top-ports 50 -oA "$out/udp_top" "${targets[@]}"; then
       :
     else
       udp_rc=$?

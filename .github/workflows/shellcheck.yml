@@ -6,6 +6,7 @@ on:
       - main
       - 'feat/**'
       - 'fix/**'
+      - 'codex/**'
   pull_request:
     branches:
       - main
@@ -17,14 +18,34 @@ permissions:
 jobs:
   shellcheck:
     name: ShellCheck Bash scripts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install ShellCheck
-        run: sudo apt-get update && sudo apt-get install -y shellcheck jq
+      - name: Install build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl ca-certificates xz-utils libssl-dev libffi-dev libbz2-dev liblzma-dev libreadline-dev libsqlite3-dev libyaml-dev
+
+      - name: Install checksum-verified patched toolchain
+        run: bash bin/ci_install_tools.sh --network-tools
+
+      - name: Verify exact runtime and transitive Expat versions
+        run: python3 bin/check_toolchain.py --exact --network-tools --json
+
+      - name: Verify the application and source package before tests
+        run: |
+          bash bin/sync_version.sh --check
+          bash bin/diagnostic.sh --exact
+          version="$(cat VERSION)"
+          archive="$RUNNER_TEMP/audit-suite.zip"
+          git -c core.autocrlf=false -c core.eol=lf archive --format=zip --prefix="audit-suite-$version/" -o "$archive" HEAD
+          python3 bin/check_source_archive.py "$archive" --revision HEAD --expected-version "$version"
 
       - name: Run ShellCheck and capture output
         run: |
@@ -50,12 +71,16 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shellcheck-output
+          retention-days: 7
           path: |
             shellcheck-output.txt
             shellcheck-exit-code.txt
 
       - name: Run automatically discovered test suite
         run: bash bin/test_all.sh
+
+      - name: Exercise test isolation in randomized order
+        run: AUDIT_SUITE_SHUFFLE=1 bash bin/test_all.sh
 
       - name: Fail if ShellCheck failed
         run: |

@@ -40,7 +40,7 @@ _is_ipv4() {
 
 _is_prefix() {
   local prefix="$1"
-  [[ "$prefix" =~ ^[0-9]{1,2}$ ]] || return 1
+  [[ "$prefix" =~ ^([0-9]|[12][0-9]|3[0-2])$ ]] || return 1
   prefix=$((10#$prefix))
   (( prefix >= 0 && prefix <= 32 )) || return 1
 }
@@ -137,6 +137,12 @@ validate_targets() {
   local normalized target
   local -a parsed_targets=()
   local -a valid_targets=()
+
+  # A single-line scope must never silently discard additional targets.
+  if [[ "$raw_targets" == *$'\n'* || "$raw_targets" == *$'\r'* ]]; then
+    printf 'Cibles refusées : retour à la ligne interdit.\n' >&2
+    return 1
+  fi
 
   normalized="${raw_targets//,/ }"
   read -r -a parsed_targets <<< "$normalized"

@@ -1,13 +1,20 @@
-* text=auto
+* text=auto eol=lf
 
 *.sh text eol=lf
 *.py text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
 *.json text eol=lf
+*.js text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.jq text eol=lf
+*.env text eol=lf
 .gitattributes text eol=lf
 .gitignore text eol=lf
 VERSION text eol=lf
+etc/toolchain.env text eol=lf
 
 # Runtime audit data may contain environment-specific or sensitive details.
 # Keep cleanup commits reviewable without rendering removed artifact contents.

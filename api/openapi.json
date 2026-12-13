@@ -2,8 +2,8 @@
   "openapi": "3.0.3",
   "info": {
     "title": "AUDIT-SUITE Local Read-only API",
-    "version": "0.2.34",
-    "description": "Local read-only API for AUDIT-SUITE JSON endpoints."
+    "version": "0.3.0-rc.2",
+    "description": "Local read-only API. Static web resources are outside the API catalogue."
   },
   "servers": [
     {
@@ -17,8 +17,15 @@
         "responses": {
           "200": {
             "description": "API health payload"
+          },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/status": {
@@ -28,13 +35,23 @@
           "200": {
             "description": "Status JSON payload"
           },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
+          },
           "502": {
             "description": "Subprocess output limit exceeded"
           },
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/modules": {
@@ -44,29 +61,82 @@
           "200": {
             "description": "Modules JSON payload"
           },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
+          },
           "502": {
             "description": "Subprocess output limit exceeded"
           },
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/history": {
       "get": {
-        "summary": "Run history list",
+        "summary": "Recent audit summaries in reverse insertion order",
         "responses": {
           "200": {
-            "description": "History JSON payload"
+            "description": "One page of summaries. Count and exclusions apply to this page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
           },
           "502": {
             "description": "Subprocess output limit exceeded"
           },
           "504": {
             "description": "Subprocess timeout"
+          },
+          "503": {
+            "description": "History storage unavailable"
           }
-        }
+        },
+        "x-response-type": "json",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Opaque next_cursor from the previous page. Restart without a cursor if the index was replaced.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            }
+          }
+        ]
       }
     },
     "/api/history/paths": {
@@ -76,13 +146,23 @@
           "200": {
             "description": "History paths JSON payload"
           },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
+          },
           "502": {
             "description": "Subprocess output limit exceeded"
           },
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/latest": {
@@ -92,13 +172,23 @@
           "200": {
             "description": "Latest run JSON payload"
           },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
+          },
           "502": {
             "description": "Subprocess output limit exceeded"
           },
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/run": {
@@ -120,7 +210,13 @@
             "description": "Run detail with report inventory and export review"
           },
           "400": {
-            "description": "Invalid or missing run identifier"
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
           },
           "502": {
             "description": "Subprocess output limit exceeded"
@@ -128,7 +224,8 @@
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/report": {
@@ -150,7 +247,11 @@
             "required": true,
             "schema": {
               "type": "string",
-              "enum": ["private", "shareable", "technical"]
+              "enum": [
+                "private",
+                "shareable",
+                "technical"
+              ]
             }
           }
         ],
@@ -159,10 +260,16 @@
             "description": "Verified report rendered with an isolated CSP"
           },
           "400": {
-            "description": "Invalid or missing query parameter"
+            "description": "Unexpected, repeated, malformed or missing query parameter"
           },
           "404": {
             "description": "Run or report not available"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
           },
           "502": {
             "description": "Subprocess output limit exceeded"
@@ -170,7 +277,8 @@
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "html"
       }
     },
     "/api/snapshot": {
@@ -178,7 +286,23 @@
         "summary": "Aggregated API snapshot",
         "responses": {
           "200": {
-            "description": "Snapshot JSON payload"
+            "description": "Each component has its own availability. Latest contains only a summary from history.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
           },
           "502": {
             "description": "Subprocess output limit exceeded"
@@ -186,48 +310,95 @@
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/plan": {
       "get": {
-        "summary": "Plan preview",
+        "summary": "Read-only plan preview without running any module",
         "parameters": [
           {
             "name": "targets",
             "in": "query",
             "required": true,
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           },
           {
             "name": "profile",
             "in": "query",
             "required": false,
-            "schema": { "type": "string", "enum": ["fast", "full", "stealth"], "default": "fast" }
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "full",
+                "stealth"
+              ],
+              "default": "fast"
+            }
           },
           {
             "name": "categories",
             "in": "query",
             "required": false,
-            "schema": { "type": "string", "default": "all" }
+            "schema": {
+              "type": "string",
+              "default": "all",
+              "minLength": 1
+            }
           },
           {
             "name": "run_id",
             "in": "query",
             "required": false,
-            "schema": { "type": "string" }
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
           },
           {
             "name": "no_zeek",
             "in": "query",
             "required": false,
-            "schema": { "type": "boolean" }
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "True values: true, 1, yes, on. False values: false, 0, no, off."
           },
           {
             "name": "no_suricata",
             "in": "query",
             "required": false,
-            "schema": { "type": "boolean" }
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "True values: true, 1, yes, on. False values: false, 0, no, off."
+          },
+          {
+            "name": "allow_public",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "True values: true, 1, yes, on. False values: false, 0, no, off."
+          },
+          {
+            "name": "no_udp",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "True values: true, 1, yes, on. False values: false, 0, no, off."
           }
         ],
         "responses": {
@@ -235,7 +406,13 @@
             "description": "Plan JSON payload"
           },
           "400": {
-            "description": "Invalid or missing query parameter"
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          },
+          "500": {
+            "description": "Command failed or returned invalid JSON"
           },
           "502": {
             "description": "Subprocess output limit exceeded"
@@ -243,7 +420,8 @@
           "504": {
             "description": "Subprocess timeout"
           }
-        }
+        },
+        "x-response-type": "json"
       }
     },
     "/api/openapi.json": {
@@ -252,6 +430,186 @@
         "responses": {
           "200": {
             "description": "OpenAPI JSON document"
+          },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          }
+        },
+        "x-response-type": "json"
+      }
+    },
+    "/api/routes": {
+      "get": {
+        "summary": "API operations, query parameters, responses and runtime limits",
+        "responses": {
+          "200": {
+            "description": "API route catalogue, excluding static files"
+          },
+          "400": {
+            "description": "Unexpected, repeated, malformed or missing query parameter"
+          },
+          "405": {
+            "description": "Only GET is supported"
+          }
+        },
+        "x-response-type": "json"
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HistoryPage": {
+        "type": "object",
+        "required": [
+          "available",
+          "count",
+          "runs",
+          "has_more",
+          "next_cursor",
+          "degraded",
+          "error_count"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "runs": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "required": [
+                "run_id"
+              ],
+              "properties": {
+                "run_id": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "profile": {
+                  "type": "string"
+                },
+                "finding_count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "error_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "degradation": {
+            "type": "object",
+            "properties": {
+              "invalid_run_id_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "invalid_line_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "ignored_line_count": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "Snapshot": {
+        "type": "object",
+        "required": [
+          "state",
+          "generated_at",
+          "status",
+          "modules",
+          "history",
+          "latest"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "degraded",
+              "blocked"
+            ]
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "object",
+            "required": [
+              "available",
+              "ready"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "ready": {
+                "type": "boolean"
+              }
+            }
+          },
+          "modules": {
+            "type": "object",
+            "required": [
+              "available"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean"
+              }
+            }
+          },
+          "history": {
+            "$ref": "#/components/schemas/HistoryPage"
+          },
+          "latest": {
+            "type": "object",
+            "required": [
+              "available",
+              "latest"
+            ],
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "latest": {
+                "type": "object",
+                "nullable": true
+              }
+            }
           }
         }
       }

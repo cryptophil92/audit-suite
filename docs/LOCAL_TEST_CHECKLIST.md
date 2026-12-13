@@ -19,11 +19,14 @@ Vérifier :
 ## 2. Suite automatisée complète
 
 ```bash
+python3 bin/check_toolchain.py --exact --network-tools --json
 bash bin/test_all.sh
 ```
 
 Le runner découvre les tests Bash et Python, puis exécute le smoke sans scan
-réel. Python 3, `jq` et Node.js sont requis pour la suite complète. Attendu :
+réel. Utiliser le [préfixe de dépendances revu](DEPENDENCY_MAINTENANCE.md),
+y compris WhatWeb et ses gems pour ne pas ignorer le test de redirections réel.
+Attendu :
 
 ```text
 [SUMMARY] ... checks passed; 0 failed

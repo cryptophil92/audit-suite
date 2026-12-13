@@ -4,6 +4,8 @@
 set -Eeuo pipefail
 
 MANIFEST_SCHEMA_VERSION="1.2.0"
+RUN_INTERRUPT_RC=0
+RUN_CHILD_PID=""
 
 # shellcheck source=lib_version.sh
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/lib_version.sh"
@@ -48,7 +50,7 @@ _append_module_result() {
   results_file="$(_module_results_file)"
   mkdir -p "$(dirname -- "$results_file")"
 
-  jq -n \
+  jq -cn \
     --arg id "$module_id" \
     --arg name "$module_name" \
     --arg path "$module_path" \
@@ -94,7 +96,7 @@ _read_module_metadata() {
     : "${MOD_SKIP_OPTION:=-}"
     : "${MOD_SELECTABLE:=1}"
     : "${MOD_MATURITY:=experimental}"
-    : "${MOD_LIMITATIONS:=}"
+    : "${MOD_LIMITATIONS:=-}"
 
     if ! [[ "$MOD_TIMEOUT" =~ ^[0-9]+$ ]] || (( MOD_TIMEOUT < 1 || MOD_TIMEOUT > 86400 )); then
       MOD_TIMEOUT=1800
@@ -136,6 +138,17 @@ _requirements_are_met() {
   done
 }
 
+interrupt_modules() {
+  RUN_INTERRUPT_RC="$1"
+  # GNU timeout crée un groupe et relaie TERM à ses descendants. Le second
+  # wait attend la fin du processus même si le premier a été interrompu.
+  if [[ -n "$RUN_CHILD_PID" ]]; then
+    kill -TERM "$RUN_CHILD_PID" 2>/dev/null || true
+    wait "$RUN_CHILD_PID" 2>/dev/null || true
+    RUN_CHILD_PID=""
+  fi
+}
+
 run_modules() {
   local selected="${1:-}"
   local results_file
@@ -144,28 +157,22 @@ run_modules() {
   local selected_norm raw_module module
   local module_index=0
 
+  selected_norm="${selected//,/ }"
+  read -r -a raw_list <<< "$selected_norm"
+  if (( ${#raw_list[@]} == 0 )) || [[ "$selected" == *$'\n'* || "$selected" == *$'\r'* ]]; then
+    emit ERROR "runner" "explicit module selection required"
+    return 1
+  fi
+  for raw_module in "${raw_list[@]}"; do
+    module="$(_normalize_module_path "$raw_module")" || return 1
+    list+=("$module")
+  done
+
   results_file="$(_module_results_file)"
   mkdir -p "$(dirname -- "$results_file")"
   : > "$results_file"
 
-  if [[ -n "$selected" ]]; then
-    selected_norm="${selected//,/ }"
-    read -r -a raw_list <<< "$selected_norm"
-
-    for raw_module in "${raw_list[@]}"; do
-      if module="$(_normalize_module_path "$raw_module")"; then
-        list+=("$module")
-      else
-        emit WARN "runner" "skip invalid module reference: $raw_module"
-      fi
-    done
-  else
-    mapfile -t list < <(discover_modules_sorted)
-  fi
-
   for module in "${list[@]}"; do
-    [[ -f "$module" ]] || { emit WARN "runner" "skip missing $module"; continue; }
-
     local meta id name timeout skip_option selectable maturity limitations
     local requires_raw rc status reason
     local started_at finished_at start_ts end_ts duration output_path
@@ -174,8 +181,14 @@ run_modules() {
 
     ((module_index += 1))
 
-    if ! meta="$(_read_module_metadata "$module")"; then
-      emit WARN "runner" "skip unreadable module metadata: $module"
+    if (( RUN_INTERRUPT_RC != 0 )) || ! _module_file_available "$module" || ! meta="$(_read_module_metadata "$module")"; then
+      id="${module#modules/}"
+      id="${id%.sh}"
+      started_at="$(date -Is)"
+      reason="unavailable module or unreadable metadata"
+      (( RUN_INTERRUPT_RC == 0 )) || reason="cancelled before start"
+      emit WARN "$id" "skipped: $reason"
+      _append_module_result "$id" "$id" "$module" skipped 0 "$started_at" "$started_at" 0 "$RUN_DIR/$id" "$reason"
       continue
     fi
 
@@ -195,13 +208,11 @@ run_modules() {
       read -r -a requires <<< "$requires_raw"
     fi
 
-    emit INFO "$id" "start: $name"
-
     if [[ "$selectable" != "1" ]]; then
       started_at="$(date -Is)"
       finished_at="$started_at"
       reason="module not selectable (maturity: $maturity)"
-      [[ -n "$limitations" ]] && reason="$reason: $limitations"
+      [[ -n "$limitations" && "$limitations" != "-" ]] && reason="$reason: $limitations"
       emit WARN "$id" "skipped: $reason"
       _append_module_result "$id" "$name" "$module" "skipped" "0" "$started_at" "$finished_at" "0" "$output_path" "$reason"
       continue
@@ -209,7 +220,11 @@ run_modules() {
 
     if [[ "$skip_option" != "-" ]]; then
       if ! [[ "$skip_option" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
-        emit WARN "$id" "invalid skip option metadata: $skip_option"
+        started_at="$(date -Is)"
+        reason="invalid skip option metadata"
+        emit WARN "$id" "skipped: $reason"
+        _append_module_result "$id" "$name" "$module" skipped 0 "$started_at" "$started_at" 0 "$output_path" "$reason"
+        continue
       elif [[ "${!skip_option:-0}" == "1" ]]; then
         started_at="$(date -Is)"
         finished_at="$started_at"
@@ -229,10 +244,20 @@ run_modules() {
 
     started_at="$(date -Is)"
     start_ts="$(date +%s)"
+    if (( RUN_INTERRUPT_RC == 0 )); then
+      emit INFO "$id" "start: $name"
+      if [[ -t 2 ]]; then
+        printf '[%d/%d] %s · Ctrl+C pour interrompre\n' "$module_index" "${#list[@]}" "$name" >&2
+      fi
+    fi
 
-    # Exécution réelle dans un shell enfant. Le module est sourcé uniquement dans ce shell.
-    set +e
-    timeout "$timeout" bash -c '
+    if (( RUN_INTERRUPT_RC != 0 )); then
+      _append_module_result "$id" "$name" "$module" skipped 0 "$started_at" "$started_at" 0 "$output_path" "cancelled before start"
+      continue
+    fi
+
+    # wait reste interruptible même lorsque seul le lanceur reçoit le signal.
+    timeout --kill-after=3s "$timeout" bash -c '
       set -Eeuo pipefail
       module="$1"
       MODULE_OUTCOME_FILE="$2"
@@ -263,9 +288,15 @@ run_modules() {
       mod_pre
       mod_run
       mod_post
-    ' _ "$module" "$outcome_file"
-    rc=$?
-    set -e
+    ' _ "$module" "$outcome_file" &
+    RUN_CHILD_PID=$!
+    rc=0
+    if (( RUN_INTERRUPT_RC != 0 )); then
+      interrupt_modules "$RUN_INTERRUPT_RC"
+    elif [[ -n "$RUN_CHILD_PID" ]]; then
+      wait "$RUN_CHILD_PID" || rc=$?
+    fi
+    RUN_CHILD_PID=""
 
     finished_at="$(date -Is)"
     end_ts="$(date +%s)"
@@ -278,7 +309,12 @@ run_modules() {
     fi
     rm -f -- "$outcome_file"
 
-    if [[ $rc -eq 0 && "$outcome_status" == "partial" ]]; then
+    if (( RUN_INTERRUPT_RC != 0 )); then
+      rc="$RUN_INTERRUPT_RC"
+      status="failed"
+      reason="interrupted"
+      emit WARN "$id" "interrupted rc=$rc"
+    elif [[ $rc -eq 0 && "$outcome_status" == "partial" ]]; then
       status="partial"
       reason="${outcome_reason:-optional step failed}"
       emit WARN "$id" "partial: $reason"
@@ -339,6 +375,7 @@ write_manifest_json() {
     --arg profile "$PROFILE" \
     --arg targets "$TARGETS" \
     --arg selected_modules "$selected" \
+    --arg interrupt_rc "$RUN_INTERRUPT_RC" \
     --arg no_udp "${OPTS_NO_UDP:-0}" \
     --arg no_zeek "${OPTS_NO_ZEEK:-0}" \
     --arg no_suricata "${OPTS_NO_SURICATA:-0}" \
@@ -378,13 +415,6 @@ write_manifest_json() {
         failed_count: ([$modules[]? | select(.status == "failed")] | length),
         skipped_count: ([$modules[]? | select(.status == "skipped")] | length),
         total_duration_seconds: ([$modules[]?.duration_seconds] | add // 0),
-        status: (
-          if ([$modules[]? | select(.status == "failed")] | length) > 0 then "failed"
-          elif ([$modules[]? | select(.status == "partial")] | length) > 0 then "partial"
-          elif ([$modules[]? | select(.status == "success")] | length) > 0 then "success"
-          else "empty"
-          end
-        ),
         findings: {
           total_count: ($findings | length),
           scored_count: ([$findings[]? | select(.scoring.status == "scored")] | length),
@@ -406,7 +436,16 @@ write_manifest_json() {
       },
       modules: $modules,
       findings: $findings
-    }' > "$tmp_path"; then
+    }
+    | .summary.status = (
+        if $interrupt_rc != "0" then "interrupted"
+        elif .summary.failed_count > 0 then "failed"
+        elif .summary.partial_count > 0 then "partial"
+        elif .summary.success_count == 0 then "empty"
+        elif .summary.skipped_count > 0 or .summary.module_count < (.selected_modules | length) then "partial"
+        else "success"
+        end
+      )' > "$tmp_path"; then
     rm -f -- "$findings_tmp_path" "$tmp_path"
     emit ERROR "runner" "cannot generate manifest JSON"
     return 1

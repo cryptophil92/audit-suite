@@ -26,8 +26,10 @@ Le rapport HTML premium affiche :
 - une annexe technique ;
 - une checklist de confidentialité.
 
-Le mode partageable masque les identifiants directs et chemins. Il impose
-toujours une revue des textes libres avant diffusion.
+Le mode partageable masque les identifiants, adresses et chemins connus du
+manifest, y compris leurs copies textuelles et références. Les constats et preuves
+reçoivent des alias distincts. Voir `docs/HTML_REPORT.md` pour la portée exacte ;
+une revue des autres informations sensibles reste nécessaire avant diffusion.
 
 ## Objectifs
 

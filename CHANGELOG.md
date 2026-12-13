@@ -6,6 +6,23 @@ le format [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et
 
 ## Non publié
 
+### Candidat 0.3.0-rc.2 du 12 décembre 2026
+
+- Les journaux du serveur local omettent les paramètres des requêtes, les commandes et les sorties brutes des sous-processus.
+- Diagnostic hors ligne du socle, de l’interface et du profil de livraison.
+- Vérification des dépendances sur cache local et lecture déclarative des versions.
+- Migration testée sur des données synthétiques de la version 0.2.34. Si la fiche est incohérente, l’API conserve les compteurs lisibles de l’historique.
+- Vérification du ZIP par rapport au commit et contrôle des fichiers de fonctionnement dans les commits intermédiaires.
+
+### Candidat 0.3.0-rc.1 du 12 décembre 2026
+
+- Le terminal exige un périmètre et une confirmation explicites. Les scripts doivent gérer les [nouveaux codes de sortie](docs/CLI_ARGS.md).
+- Le tableau de bord propose un exemple fictif, une préparation sans exécution, les limites de couverture et une revue avant ouverture des rapports.
+- Les versions 2.0.0 de l’instantané, de la page d’historique et du catalogue de routes bornent les réponses. Les clients doivent suivre le curseur.
+- Les preuves sont filtrées dans la copie à contrôler. Les anciens exports doivent être régénérés. Le nom de l’archive privée comporte désormais `_PRIVATE_`.
+- Les tests se déroulent sur une copie de travail temporaire. Les utilitaires de maintenance historiques sont archivés sous forme de texte.
+
+
 ### Fiabilité
 
 - runner unique avec découverte automatique des tests Bash/Python et du smoke ;

@@ -13,7 +13,7 @@ La commande génère :
 
 ```text
 output/RUN_1/report.html
-output/RUN_1/RUN_1_report_pack.tar.gz
+output/RUN_1/RUN_1_PRIVATE_report_pack.tar.gz
 ```
 
 L’ancien module `modules/90_report_pack.sh` est conservé comme repère de
@@ -53,9 +53,10 @@ Cela garantit que :
 
 ## Comportement en cas d'erreur
 
-La finalisation des rapports est non bloquante dans `audit.sh`.
-
-Si `report.html` ou le pack ne peuvent pas être générés, l'audit reste terminé et un warning est écrit dans les logs.
+Le bilan des contrôles reste consultable si un export échoue. Le lanceur
+signale la pièce manquante, propose une reprise et renvoie le code 4.
+Une interruption arrête la file et empêche le démarrage des exports.
+Vérifiez la liste des fichiers du [pack privé](REPORT_PACK.md) avant sa création.
 
 ## Objectif
 

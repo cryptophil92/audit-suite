@@ -23,57 +23,74 @@ require_jq() {
   fi
 }
 
+collect_component() {
+  local file="$1"
+  shift
+  local -a runner=()
+  if command -v timeout >/dev/null 2>&1; then
+    # Stay in the API process group, so its outer timeout can still stop all children.
+    runner=(timeout --foreground --kill-after=1s 11s)
+  fi
+  if ! "${runner[@]}" bash "$@" > "$file"; then
+    : > "$file"
+  fi
+}
+
 emit_api_snapshot_json() (
-  local tmp_dir status_file modules_file history_file latest_file command_failed
+  local tmp_dir pid
   local -a command_pids=()
 
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf -- "$tmp_dir"' EXIT
-  status_file="$tmp_dir/status.json"
-  modules_file="$tmp_dir/modules.json"
-  history_file="$tmp_dir/history.json"
-  latest_file="$tmp_dir/latest.json"
-
-  bash bin/status_json.sh > "$status_file" &
+  collect_component "$tmp_dir/status.json" bin/status_json.sh --for-snapshot &
   command_pids+=("$!")
-  bash bin/modules_json.sh > "$modules_file" &
+  collect_component "$tmp_dir/modules.json" bin/modules_json.sh &
   command_pids+=("$!")
-  bash bin/history_json.sh list > "$history_file" &
+  collect_component "$tmp_dir/history.json" bin/history_json.sh page &
   command_pids+=("$!")
-  bash bin/history_json.sh latest > "$latest_file" &
-  command_pids+=("$!")
-
-  command_failed=0
-  for command_pid in "${command_pids[@]}"; do
-    if ! wait "$command_pid"; then
-      command_failed=1
-    fi
+  for pid in "${command_pids[@]}"; do
+    wait "$pid" || true
   done
-  if (( command_failed != 0 )); then
-    echo "Échec d'une commande du snapshot JSON." >&2
-    return 1
-  fi
 
   jq -n \
-    --arg kind "audit-suite.api_snapshot" \
-    --arg schema_version "1.0.0" \
     --arg generated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    --slurpfile status "$status_file" \
-    --slurpfile modules "$modules_file" \
-    --slurpfile history "$history_file" \
-    --slurpfile latest "$latest_file" \
-    '{
-      kind: $kind,
-      schema_version: $schema_version,
+    --rawfile status "$tmp_dir/status.json" \
+    --rawfile modules "$tmp_dir/modules.json" \
+    --rawfile history "$tmp_dir/history.json" \
+    'def component($kind; valid; $fallback):
+      (try fromjson catch null) as $data
+      | if (try ($data | .kind == $kind and
+                  ((has("available") | not) or .available == true) and valid) catch false)
+        then $data + {available: true}
+        else $fallback + {kind: $kind, available: false, degraded: true,
+                          error: "component_unavailable", error_count: 1}
+        end;
+    ($status | component("audit-suite.status"; (.ready | type) == "boolean"; {ready: false})) as $s
+    | ($modules | component("audit-suite.modules"; (.modules | type) == "array";
+                            {modules: [], count: 0, selectable_count: 0})) as $m
+    | ($history | component("audit-suite.history";
+                            (.runs | type) == "array" and .count == (.runs | length);
+                            {runs: [], count: 0, has_more: false, next_cursor: null})) as $h
+    | (if $s.ready != true or ($m.available | not) or ($m.selectable_count // 0) == 0 then "blocked"
+       elif ($h.available | not) or $h.degraded or $s.degraded or $m.degraded then "degraded"
+       else "ready" end) as $state
+    | {
+      kind: "audit-suite.api_snapshot",
+      schema_version: "2.0.0",
       generated_at: $generated_at,
-      degraded: (($history[0].degraded // false) or ($latest[0].degraded // false)),
-      error_count: (($history[0].error_count // 0) + ($latest[0].error_count // 0)),
-      status: $status[0],
-      modules: $modules[0],
-      history: $history[0],
-      latest: $latest[0]
+      state: $state,
+      degraded: ($state != "ready"),
+      error_count: ([$s, $m, $h] | map(.error_count // 0) | add),
+      status: ($s | if .available then
+                      .ready = (.ready and $m.available and ($m.selectable_count // 0) > 0)
+                      | .counts.modules = (if $m.available then $m.count else null end)
+                      | .counts.history_runs = (if $h.available and ($h.has_more | not) then $h.count else null end)
+                    else . end),
+      modules: $m,
+      history: $h,
+      latest: {kind: "audit-suite.history.latest", schema_version: "2.0.0",
+               available: $h.available, latest: $h.runs[0]}
     }'
-
 )
 
 case "${1:-}" in

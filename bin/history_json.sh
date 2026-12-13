@@ -9,13 +9,17 @@ cd "$REPO_DIR"
 
 # shellcheck source=../core/lib_history.sh
 source "core/lib_history.sh"
+# shellcheck source=../core/lib_args.sh
+source "core/lib_args.sh"
 
 usage_history_json() {
   cat <<'EOF'
 Usage: bash bin/history_json.sh [command]
 
 Commands:
-  list          Export history index as JSON.
+  list          Export the complete history index in insertion order.
+  page [--limit N] [--cursor TOKEN]
+                At most 50 summaries, newest first (Python 3.10+).
   latest        Export latest run as JSON.
   paths         Export history file paths as JSON.
   run RUN_ID    Export one run from the history index.
@@ -66,7 +70,7 @@ history_json_list() {
 }
 
 history_json_latest() {
-  local latest_path latest
+  local latest_path
   latest_path="$(history_latest_path)"
 
   if [[ ! -s "$latest_path" ]]; then
@@ -78,7 +82,11 @@ history_json_latest() {
     return 0
   fi
 
-  if ! latest="$(jq -ce 'select(type == "object")' "$latest_path" 2>/dev/null)" || [[ -z "$latest" ]]; then
+  if ! jq -se \
+    --arg latest_path "$latest_path" \
+    'select(length == 1 and (.[0] | type) == "object")
+    | {kind: "audit-suite.history.latest", schema_version: "1.0.0", degraded: false,
+       error_count: 0, paths: {latest: $latest_path}, latest: .[0]}' "$latest_path" 2>/dev/null; then
     jq -n \
       --arg kind "audit-suite.history.latest" \
       --arg schema_version "1.0.0" \
@@ -92,15 +100,7 @@ history_json_latest() {
         paths: {latest: $latest_path},
         latest: null
       }'
-    return 0
   fi
-
-  jq -n \
-    --arg kind "audit-suite.history.latest" \
-    --arg schema_version "1.0.0" \
-    --arg latest_path "$latest_path" \
-    --argjson latest "$latest" \
-    '{kind: $kind, schema_version: $schema_version, degraded: false, error_count: 0, paths: {latest: $latest_path}, latest: $latest}'
 }
 
 history_json_run() {
@@ -114,18 +114,27 @@ history_json_run() {
     return 0
   fi
 
-  if [[ ! "$run_id" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+  if ! validate_run_id "$run_id" 2>/dev/null; then
     jq -n --arg kind "audit-suite.history.run" --arg schema_version "1.0.0" --arg run_id "$run_id" \
       '{kind: $kind, schema_version: $schema_version, run_id: $run_id, error: "invalid_run_id"}'
     return 0
   fi
 
-  history_read_index_json | jq \
+  # Keep only the last matching record and the corruption counters in memory.
+  local input="$index_path"
+  [[ -f "$input" ]] || input=/dev/null
+  jq -Rn \
     --arg kind "audit-suite.history.run" \
     --arg schema_version "1.0.0" \
     --arg run_id "$run_id" \
     --arg index_path "$index_path" \
-    '(.runs | map(select(.run_id == $run_id)) | last // null) as $run
+    'reduce inputs as $line ({run: null, invalid_line_count: 0};
+        (try ($line | fromjson) catch null) as $entry
+        | if $line == "" then .
+          elif ($entry | type) != "object" then .invalid_line_count += 1
+          elif $entry.run_id == $run_id then .run = $entry
+          else . end)
+    | .run as $run
     | {
         kind: $kind,
         schema_version: $schema_version,
@@ -136,7 +145,7 @@ history_json_run() {
         degradation: {invalid_line_count: .invalid_line_count},
         paths: {index: $index_path},
         run: $run
-      }'
+      }' "$input"
 }
 
 cmd="${1:-list}"
@@ -145,6 +154,10 @@ case "$cmd" in
   list)
     require_jq
     history_json_list
+    ;;
+  page)
+    shift
+    exec "${AUDIT_SUITE_PYTHON:-python3}" api/history_store.py "$@"
     ;;
   latest)
     require_jq

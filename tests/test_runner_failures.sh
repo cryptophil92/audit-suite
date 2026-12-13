@@ -72,6 +72,11 @@ capture_file="$tmp_root/results.tsv"
   export RUN_ID RUN_DIR LOG_DIR LOG_FILE LOG_BUS TMP_DIR TARGETS PROFILE
   export PERMISSION_PROBE
 
+  if run_modules "" || run_modules "90_permission_probe.sh ../invalide.sh" || [[ -e "$capture_file" ]]; then
+    printf '[FAIL] empty or invalid selection accepted\n' >&2
+    exit 1
+  fi
+
   run_modules "90_permission_probe.sh 91_signal_probe.sh" \
     >"$tmp_root/runner.out" 2>"$tmp_root/runner.err"
 )

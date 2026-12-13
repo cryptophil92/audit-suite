@@ -15,12 +15,9 @@ fi
 tmp_history="$(mktemp -d)"
 server_log="$(mktemp)"
 export AUDIT_HISTORY_DIR="$tmp_history/history"
-export API_TEST_RUN_ID="API_RESULTS_$$"
-run_output="$REPO_DIR/output/$API_TEST_RUN_ID"
-if [[ -e "$run_output" ]]; then
-  printf '[FAIL] API result fixture path already exists: %s\n' "$run_output" >&2
-  exit 1
-fi
+mkdir -p "$REPO_DIR/output"
+run_output="$(mktemp -d "$REPO_DIR/output/API_RESULTS_XXXXXXXX")"
+export API_TEST_RUN_ID="${run_output##*/}"
 
 cleanup() {
   if [[ -n "${server_pid:-}" ]]; then
@@ -33,7 +30,6 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$AUDIT_HISTORY_DIR"
-mkdir -p "$run_output"
 
 cat >"$run_output/manifest.json" <<JSON
 {
@@ -116,6 +112,7 @@ cat >"$run_output/manifest.json" <<JSON
 JSON
 
 cat >"$AUDIT_HISTORY_DIR/runs.jsonl" <<JSONL
+{"run_id":"OLD_SAMPLE","finding_count":2}
 {"run_id":"$API_TEST_RUN_ID","created_at":"2026-07-30T10:00:00Z","profile":"fast","targets":["192.0.2.0/24"],"status":"failed","module_count":2,"success_count":0,"partial_count":1,"failed_count":1,"skipped_count":0,"finding_count":1,"manifest_path":"output/$API_TEST_RUN_ID/manifest.json"}
 JSONL
 cp "$run_output/manifest.json" "$AUDIT_HISTORY_DIR/latest.json"
@@ -156,6 +153,7 @@ PY
 "$PYTHON_COMMAND" - <<'PY'
 import json
 import os
+import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -247,15 +245,20 @@ assert "504" in openapi["paths"]["/api/snapshot"]["get"]["responses"]
 
 routes = get_json("/api/routes")
 assert routes["kind"] == "audit-suite.api_routes"
-assert routes["schema_version"] == "1.0.0"
-route_paths = {item["path"] for item in routes["routes"]}
-assert "/api/plan" in route_paths
-assert "/api/run" in route_paths
-assert "/api/report" in route_paths
-assert "/api/openapi.json" in route_paths
-assert "/api/routes" in route_paths
-assert "/app.js" in route_paths
-assert "/styles.css" in route_paths
+assert routes["schema_version"] == "2.0.0"
+catalogue = json.loads(subprocess.check_output(["bash", "bin/routes_json.sh"]))
+public_routes = [{k: v for k, v in route.items() if k != "timeout_seconds"} for route in routes["routes"]]
+assert public_routes == catalogue["routes"]
+assert [entry["path"] for entry in public_routes] == list(openapi["paths"])
+for route in public_routes:
+    path = route["path"]
+    assert path.startswith("/api/") and route["method"] == "GET"
+    assert list(openapi["paths"][path]) == ["get"]
+    operation = openapi["paths"][path]["get"]
+    params = operation.get("parameters", [])
+    assert route["query"] == [param["name"] for param in params]
+    assert route["requires_query"] == [param["name"] for param in params if param["required"]]
+    assert route["responses"] == sorted(operation["responses"])
 snapshot_route = next(item for item in routes["routes"] if item["path"] == "/api/snapshot")
 assert snapshot_route["timeout_seconds"] == 15
 assert routes["limits"]["max_output_bytes"] == 1048576
@@ -266,10 +269,22 @@ assert health["version"] == openapi["info"]["version"]
 assert health["commit"] == openapi["info"]["x-audit-suite-commit"]
 assert get_json("/api/status")["kind"] == "audit-suite.status"
 assert get_json("/api/modules")["kind"] == "audit-suite.modules"
-assert get_json("/api/history")["kind"] == "audit-suite.history"
+assert get_json("/api/history/paths")["kind"] == "audit-suite.history.paths"
+page = get_json("/api/history?limit=1")
+assert page["kind"] == "audit-suite.history" and page["count"] == 1
+assert page["runs"][0]["run_id"] == os.environ["API_TEST_RUN_ID"]
+assert "targets" not in page["runs"][0] and "manifest_path" not in page["runs"][0]
+second = get_json("/api/history?cursor=" + page["next_cursor"])
+assert second["runs"] == [{"run_id": "OLD_SAMPLE", "finding_count": 2}]
+assert second["next_cursor"] is None
+fallback = get_json("/api/run?run_id=OLD_SAMPLE")
+assert fallback["detail_source"] == "history" and fallback["detail_error"] == "manifest_path_missing"
+assert fallback["run"]["finding_count"] == 2
 assert get_json("/api/latest")["kind"] == "audit-suite.history.latest"
 snapshot_started_at = time.monotonic()
-assert get_json("/api/snapshot", timeout=16)["kind"] == "audit-suite.api_snapshot"
+snapshot = get_json("/api/snapshot", timeout=16)
+assert snapshot["kind"] == "audit-suite.api_snapshot"
+assert snapshot["latest"]["latest"] == page["runs"][0]
 assert time.monotonic() - snapshot_started_at < 15
 
 run_id = os.environ["API_TEST_RUN_ID"]
@@ -277,41 +292,58 @@ run_query = urllib.parse.urlencode({"run_id": run_id})
 detail = get_json(f"/api/run?{run_query}")
 assert detail["kind"] == "audit-suite.history.run"
 assert detail["found"] is True
-assert detail["detail_source"] == "manifest"
-assert detail["run"]["run_id"] == run_id
-assert detail["run"]["summary"]["status"] == "failed"
-assert [module["status"] for module in detail["run"]["modules"]] == [
-    "partial",
-    "failed",
-]
-reports = {report["kind"]: report for report in detail["reports"]}
-assert reports["private"]["available"] is True
-assert reports["shareable"]["available"] is True
-assert reports["technical"]["available"] is False
-assert reports["private"]["url"].startswith("/api/report?")
-assert detail["export_review"]["review_required"] is True
-assert detail["export_review"]["targets"]["values"] == ["192.0.2.0/24"]
-assert detail["export_review"]["asset_addresses"]["values"] == ["192.0.2.10"]
-assert detail["export_review"]["hostnames"]["values"] == [
-    "fixture.example.invalid"
-]
-assert detail["export_review"]["evidence_paths"]["values"] == [
-    "20_portscan_nmap/fixture.gnmap"
-]
+if not hasattr(os, "O_PATH"):
+    assert detail["detail_source"] == "history"
+    assert detail["detail_error"] == "manifest_safe_open_unsupported"
+    assert detail["run"]["finding_count"] == 1
+    assert not any(report["available"] for report in detail["reports"])
+else:
+    assert detail["detail_source"] == "manifest"
+    assert detail["run"]["run_id"] == run_id
+    assert detail["run"]["summary"]["status"] == "failed"
+    assert [module["status"] for module in detail["run"]["modules"]] == [
+        "partial",
+        "failed",
+    ]
+    reports = {report["kind"]: report for report in detail["reports"]}
+    assert reports["private"]["available"] is True
+    assert reports["shareable"]["available"] is True
+    assert reports["technical"]["available"] is False
+    assert reports["private"]["url"].startswith("/api/report?")
+    assert detail["export_review"]["review_required"] is True
+    assert detail["export_review"]["targets"]["values"] == ["192.0.2.0/24"]
+    assert detail["export_review"]["asset_addresses"]["values"] == ["192.0.2.10"]
+    assert detail["export_review"]["hostnames"]["values"] == [
+        "fixture.example.invalid"
+    ]
+    assert detail["export_review"]["evidence_paths"]["values"] == [
+        "20_portscan_nmap/fixture.gnmap"
+    ]
 
-report_query = urllib.parse.urlencode({"run_id": run_id, "kind": "private"})
-with urllib.request.urlopen(base + f"/api/report?{report_query}", timeout=5) as response:
-    assert response.status == 200
-    assert "text/html" in response.headers.get("Content-Type", "")
-    assert "report.html" in response.headers.get("Content-Disposition", "")
-    report_csp = response.headers.get("Content-Security-Policy", "")
-    assert "default-src 'none'" in report_csp
-    assert "script-src 'none'" in report_csp
-    assert "style-src 'unsafe-inline'" in report_csp
-    assert "RAPPORT PRIVE SYNTHETIQUE" in response.read().decode("utf-8")
+    report_query = urllib.parse.urlencode({"run_id": run_id, "kind": "private"})
+    with urllib.request.urlopen(base + f"/api/report?{report_query}", timeout=5) as response:
+        assert response.status == 200
+        assert "text/html" in response.headers.get("Content-Type", "")
+        assert "report.html" in response.headers.get("Content-Disposition", "")
+        report_csp = response.headers.get("Content-Security-Policy", "")
+        assert "default-src 'none'" in report_csp
+        assert "script-src 'none'" in report_csp
+        assert "style-src 'unsafe-inline'" in report_csp
+        assert "RAPPORT PRIVE SYNTHETIQUE" in response.read().decode("utf-8")
 
 for path, expected_status in (
     ("/api/run?run_id=..", 400),
+    ("/api/run?run_id=_DEMO", 400),
+    ("/api/run?run_id=" + "a" * 129, 400),
+    ("/api/history?limit=0", 400),
+    ("/api/history?limit=51", 400),
+    ("/api/history?limit=1&limit=2", 400),
+    ("/api/history?cursor=", 400),
+    ("/api/history?cursor=" + "f" * 40, 400),
+    ("/api/plan?targets=127.0.0.1&categories=", 400),
+    ("/api/plan?targets=127.0.0.1&run_id=_DEMO", 400),
+    ("/api/plan?targets=127.0.0.1&allow_public=perhaps", 400),
+    ("/api/plan?targets=127.0.0.1&no_udpp=1", 400),
     (f"/api/report?{urllib.parse.urlencode({'run_id': run_id, 'kind': 'unknown'})}", 400),
     (f"/api/report?{urllib.parse.urlencode({'run_id': run_id, 'kind': 'technical'})}", 404),
 ):
@@ -326,14 +358,21 @@ query = urllib.parse.urlencode({
     "profile": "fast",
     "categories": "all",
     "run_id": "API_PLAN_TEST",
+    "no_udp": "1",
     "no_zeek": "1",
     "no_suricata": "1",
 })
-plan = get_json(f"/api/plan?{query}")
+plan = get_json(f"/api/plan?{query}", timeout=11)
 assert plan["kind"] == "audit-suite.plan"
 assert plan["run_id"] == "API_PLAN_TEST"
 assert plan["profile"] == "fast"
 assert plan["targets"] == ["192.168.1.0/24"]
+for raw in ("127.0.0.1,127.0.0.2", "127.0.0.1, 127.0.0.2", "127.0.0.1 127.0.0.2 127.0.0.3"):
+    request = urllib.parse.urlencode({"targets": raw, "categories": "10_network_discovery.sh"})
+    multi = get_json(f"/api/plan?{request}", timeout=11)
+    assert multi["targets"] == raw.replace(",", " ").split()
+    assert multi["selected_modules"] == ["10_network_discovery.sh"]
+assert plan["options"]["no_udp"] is True
 assert plan["options"]["no_zeek"] is True
 assert plan["options"]["no_suricata"] is True
 

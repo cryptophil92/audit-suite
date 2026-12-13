@@ -118,7 +118,7 @@ JSON
 compare_runs_json "$before_manifest" "$after_manifest" > "$compare_json"
 
 jq -e '.kind == "audit-suite.compare"' "$compare_json" >/dev/null
-jq -e '.schema_version == "1.0.0"' "$compare_json" >/dev/null
+jq -e '.schema_version == "1.2.0"' "$compare_json" >/dev/null
 jq -e '.before.run_id == "AUDIT_BEFORE"' "$compare_json" >/dev/null
 jq -e '.after.run_id == "AUDIT_AFTER"' "$compare_json" >/dev/null
 jq -e '.after.partial_count == 1' "$compare_json" >/dev/null

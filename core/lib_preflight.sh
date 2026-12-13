@@ -3,6 +3,9 @@
 # @version 0.4.0
 set -Eeuo pipefail
 
+# shellcheck source=lib_modules.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib_modules.sh"
+
 preflight_command_available() {
   local name="$1"
   local forced_missing=" ${AUDIT_PREFLIGHT_FORCE_MISSING_COMMANDS:-} "
@@ -81,49 +84,13 @@ preflight_detect_capabilities() {
 }
 
 _preflight_module_metadata() {
-  local module="$1"
-
-  bash -c '
-    set -Eeuo pipefail
-    module="$1"
-
-    # shellcheck source=/dev/null
-    source "core/lib_logging.sh"
-    # shellcheck source=/dev/null
-    source "$module" >/dev/null
-
-    : "${MOD_ID:=unknown_module}"
-    : "${MOD_NAME:=Unknown}"
-    : "${MOD_SKIP_OPTION:=-}"
-    : "${MOD_RAW_SOCKET_FOR_UDP:=0}"
-    : "${MOD_RAW_SOCKET_FALLBACK:=mode dégradé documenté}"
-    : "${MOD_SELECTABLE:=1}"
-    : "${MOD_MATURITY:=experimental}"
-    : "${MOD_LIMITATIONS:=}"
-
-    requires=""
-    if declare -p MOD_REQUIRES >/dev/null 2>&1; then
-      if declare -p MOD_REQUIRES 2>/dev/null | grep -q "declare -[aA]"; then
-        requires="${MOD_REQUIRES[*]}"
-      else
-        requires="$MOD_REQUIRES"
-      fi
-    fi
-
-    raw_profiles=""
-    if declare -p MOD_RAW_SOCKET_PROFILES >/dev/null 2>&1; then
-      if declare -p MOD_RAW_SOCKET_PROFILES 2>/dev/null | grep -q "declare -[aA]"; then
-        raw_profiles="${MOD_RAW_SOCKET_PROFILES[*]}"
-      else
-        raw_profiles="$MOD_RAW_SOCKET_PROFILES"
-      fi
-    fi
-
-    printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n" \
-      "$MOD_ID" "$MOD_NAME" "$MOD_SKIP_OPTION" "$requires" \
-      "$raw_profiles" "$MOD_RAW_SOCKET_FOR_UDP" "$MOD_RAW_SOCKET_FALLBACK" \
-      "$MOD_SELECTABLE" "$MOD_MATURITY" "$MOD_LIMITATIONS"
-  ' _ "$module"
+  local metadata
+  metadata="$(module_metadata_json "$1")" || return 1
+  jq -r '[.id, .display_name, (.skip_option // "-"),
+    (.requirements.commands | join(" ")), (.requirements.raw_socket_profiles | join(" ")),
+    (if .requirements.raw_socket_for_udp then "1" else "0" end),
+    (.requirements.degraded_fallback // "mode dégradé documenté"),
+    (if .selectable then "1" else "0" end), .maturity, (.limitations // "")] | join("|")' <<< "$metadata"
 }
 
 _preflight_raw_socket_needed() {
@@ -141,7 +108,7 @@ _preflight_raw_socket_needed() {
 }
 
 preflight_run() {
-  local selected="${1:-}"
+  local selected="${1:-}" mode="${2:-check}"
   local module metadata id name skip_option requires_raw
   local raw_profiles raw_for_udp fallback selectable maturity limitations dep
   local core_command core_missing=0 module_missing raw_needed
@@ -169,14 +136,12 @@ preflight_run() {
     printf '[OK] Plateforme : Linux détecté.\n'
   else
     printf "%s\n" "[DÉGRADÉ] Plateforme : environnement non Linux. Utilisez Kali/Linux ou WSL validé ; aucun support natif n'est promis."
-    ((degraded_count += 1))
   fi
 
   if (( PREFLIGHT_IP_AVAILABLE == 1 )); then
     printf '[OK] Environnement réseau : commande ip disponible.\n'
   else
     printf "%s\n" "[DÉGRADÉ] Environnement réseau : commande ip absente. Installez iproute2 ; les cibles explicites restent utilisables, mais l'interface et le CIDR ne seront pas détectés automatiquement."
-    ((degraded_count += 1))
   fi
 
   if (( PREFLIGHT_PYTHON_VERSION_SUPPORTED == 1 )); then
@@ -276,5 +241,14 @@ preflight_run() {
     return 1
   fi
 
-  printf '[PRÊT] Le lancement peut continuer avec les limites annoncées ci-dessus.\n'
+  if (( ready_count + degraded_count == 0 )); then
+    printf '[INDISPONIBLE] Aucun contrôle réalisable. Corrigez les prérequis ou modifiez la sélection.\n'
+    [[ "$mode" != execute ]] || return 1
+    return 0
+  fi
+  if (( degraded_count + skipped_count + disabled_count > 0 )); then
+    printf '[LIMITÉ] Couverture partielle. Vérifiez les limites ci-dessus avant de continuer.\n'
+  else
+    printf '[PRÊT] Les prérequis des contrôles sélectionnés sont disponibles.\n'
+  fi
 }

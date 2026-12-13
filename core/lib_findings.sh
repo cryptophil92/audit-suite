@@ -86,10 +86,11 @@ findings_validate_manifest_file() {
 
   validator_path="$(_findings_validator_path)"
 
-  if ! jq -e \
+  if ! jq -es \
     --arg findings_schema_version "$FINDINGS_SCHEMA_VERSION" \
     --arg current_manifest_schema "$FINDINGS_MANIFEST_SCHEMA_VERSION" '
-      type == "object"
+      if length != 1 then error("Expected a single manifest") else .[0] end
+      | type == "object"
       and .kind == "audit-suite.manifest"
       and (.run_id | type == "string" and length > 0)
       and (.schema_version | IN("1.0.0", "1.1.0", $current_manifest_schema))
@@ -148,7 +149,7 @@ findings_validate_manifest_file() {
 findings_normalize_manifest_file() {
   local manifest_path="$1"
 
-  findings_validate_manifest_file "$manifest_path"
+  findings_validate_manifest_file "$manifest_path" || return 1
 
   jq \
     --arg findings_schema_version "$FINDINGS_SCHEMA_VERSION" \

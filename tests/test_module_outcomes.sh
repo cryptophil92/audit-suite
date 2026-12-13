@@ -14,6 +14,7 @@ mkdir -p "$tmp_root/core" "$tmp_root/modules" "$tmp_root/fakebin" \
   "$tmp_root/output/TEST_OUTCOMES" "$tmp_root/logs/TEST_OUTCOMES" "$tmp_root/tmp"
 
 cp "$REPO_DIR/core/lib_logging.sh" "$tmp_root/core/lib_logging.sh"
+cp "$REPO_DIR/core/lib_network.sh" "$REPO_DIR/core/lib_validate.sh" "$tmp_root/core/"
 for module in \
   10_network_discovery.sh \
   20_portscan_nmap.sh \

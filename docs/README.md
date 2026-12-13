@@ -5,7 +5,7 @@
 - [`ROADMAP.md`](ROADMAP.md) décrit l’état courant, les gates et l’ordre des
   prochains lots ;
 - l’[issue GitHub #58](https://github.com/cryptophil92/audit-suite/issues/58)
-  est la checklist opérationnelle ;
+  conserve le suivi public des jalons publiés ;
 - [`PRODUCT_VISION.md`](PRODUCT_VISION.md) fixe la direction produit ;
 - [`ux/UX_ROADMAP.md`](ux/UX_ROADMAP.md) détaille le chantier UX ;
 - les documents datés sous [`audit/`](audit/) conservent les preuves de leur

@@ -90,5 +90,14 @@ jq -e '.paths.output == env.RUN_DIR' "$manifest_path" >/dev/null
 jq -e '.paths.logs == env.LOG_DIR' "$manifest_path" >/dev/null
 jq -e '.modules[1].status == "skipped"' "$manifest_path" >/dev/null
 jq -e '.modules[2].status == "partial"' "$manifest_path" >/dev/null
+jq -e '.targets == ["192.168.1.0/24", "10.10.10.5"]' "$manifest_path" >/dev/null
+
+jq -c '.modules[:2][]' "$manifest_path" > "$(_module_results_file)"
+write_manifest_json "$manifest_path" "10_network_discovery.sh 70_http_enum.sh"
+jq -e '.summary.status == "partial" and .summary.success_count == 1 and .summary.skipped_count == 1' "$manifest_path" >/dev/null
+
+jq -c '.modules[1]' "$manifest_path" > "$(_module_results_file)"
+write_manifest_json "$manifest_path" "70_http_enum.sh"
+jq -e '.summary.status == "empty" and .summary.skipped_count == 1' "$manifest_path" >/dev/null
 
 printf '[OK] manifest schema tests passed\n'

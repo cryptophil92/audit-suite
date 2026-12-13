@@ -18,8 +18,8 @@ Génère un rapport HTML local depuis un manifest AUDIT-SUITE.
 
 Modes:
   --private     Rapport premium complet. Mode par défaut.
-  --shareable   Copie premium avec identifiants directs et chemins masqués.
-  --technical   Ancien relevé technique centré sur les modules.
+  --shareable   Copie à contrôler. Relire les textes et les liens avant tout envoi.
+  --technical   Relevé technique privé centré sur les modules.
 
 Exemples:
   bash bin/report_html.sh output/AUDIT_1/manifest.json

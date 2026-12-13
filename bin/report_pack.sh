@@ -12,14 +12,18 @@ source "core/lib_report_pack.sh"
 
 usage() {
   cat <<'EOF'
-Usage: bin/report_pack.sh <manifest.json> [archive.tar.gz]
+Usage: bin/report_pack.sh [--list] <manifest.json> [archive.tar.gz]
 
-Crée un pack local contenant le manifest, le rapport HTML si disponible,
-les logs si disponibles et les résultats modules.
+Archive privée. Elle peut contenir les adresses, les preuves et le journal brut.
+Conservez-la localement. Pour préparer une copie à contrôler avant transmission,
+utilisez bin/report_html.sh --shareable.
 
-Exemples:
+  --list    Afficher les pièces et leur taille en octets sans créer l’archive.
+
+Exemples
+  bash bin/report_pack.sh --list output/RUN_1/manifest.json
   bash bin/report_pack.sh output/RUN_1/manifest.json
-  bash bin/report_pack.sh output/RUN_1/manifest.json output/RUN_1/RUN_1_report_pack.tar.gz
+  bash bin/report_pack.sh output/RUN_1/manifest.json output/RUN_1/RUN_1_PRIVATE_report_pack.tar.gz
 EOF
 }
 
@@ -28,7 +32,12 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
-if (( $# < 1 || $# > 2 )); then
+if [[ "${1:-}" == --list && $# == 2 ]]; then
+  report_pack_list "$2"
+  exit 0
+fi
+
+if (( $# < 1 || $# > 2 )) || [[ "$1" == -* ]]; then
   usage >&2
   exit 2
 fi

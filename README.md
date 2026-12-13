@@ -5,7 +5,7 @@
 ![Statut](https://img.shields.io/badge/statut-exp%C3%A9rimental-orange)
 ![Plateforme](https://img.shields.io/badge/plateforme-Kali%20Linux-557C94)
 ![Bash](https://img.shields.io/badge/Bash-5%2B-4EAA25?logo=gnubash&logoColor=white)
-![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12.16-3776AB?logo=python&logoColor=white)
 
 Assistant expérimental et local d’audit de sécurité réseau, conçu pour aider à
 comprendre les constats, prioriser les corrections et produire des rapports
@@ -14,9 +14,26 @@ clairs sur Kali Linux et dans des environnements autorisés.
 > [!WARNING]
 > Audit Suite peut lancer des outils de découverte, de scan de ports et d’énumération de services. Utilisez-le uniquement sur un réseau personnel, un laboratoire, un CTF/HTB ou un périmètre client explicitement autorisé. Les cibles IPv4 publiques sont bloquées par défaut, mais ce garde-fou ne remplace ni l’autorisation écrite ni le respect du droit applicable.
 
+## Première utilisation
+
+Sous Linux, lancez `bash bin/diagnostic.sh` à la racine du dossier.
+Le [diagnostic guidé](docs/DIAGNOSTIC.md) explique les prérequis manquants sans installer de paquet.
+Pour une mise à niveau, consultez le [guide de migration](docs/MIGRATION_0_3.md).
+Une fois les prérequis réunis, ouvrez le tableau de bord local en lecture seule.
+
+```bash
+python3 api/server.py --host 127.0.0.1 --port 8765
+```
+
+Ouvrez [l’accueil local](http://127.0.0.1:8765/) et choisissez **Voir un exemple**.
+Vous pouvez lire un bilan fictif sans fournir de cible. Passez ensuite par
+**Installation**, puis **Préparer**. Le navigateur ne lance aucun audit.
+Le [guide de prise en main](docs/LOCAL_QUICKSTART.md) et
+[l’état de cette version](docs/ROADMAP.md) précisent les limites.
+
 ## Statut du projet
 
-Le projet est en phase expérimentale. Le moteur Bash, les sorties JSON, l’historique local, les rapports, l’API locale en lecture seule et un premier tableau de bord sont présents. Plusieurs modules restent partiels ou servent de base de travail. Aucun support de production ni garantie de résultat exhaustif n’est annoncé.
+Le projet est en phase expérimentale. Le moteur Bash, les sorties JSON, l’historique local, les rapports, l’API locale en lecture seule et le tableau de bord guidé sont présents. Plusieurs modules restent partiels ou servent de base de travail. Aucun support de production ni garantie de résultat exhaustif n’est annoncé.
 
 L’audit de professionnalisation du 28 juillet 2026 est documenté dans [`docs/audit/`](docs/audit/). Les problèmes confirmés et les évolutions proposées sont suivis dans les [issues GitHub](https://github.com/cryptophil92/audit-suite/issues), avec une [roadmap de pilotage dédiée](https://github.com/cryptophil92/audit-suite/issues/58).
 
@@ -106,7 +123,7 @@ L’inventaire détaillé se trouve dans [`docs/audit/REPOSITORY_INVENTORY.md`](
 
 - Kali Linux ou distribution Linux compatible ;
 - Bash 5 ou version compatible ;
-- Python 3.10 ou plus récent pour l’API locale ;
+- Python corrigé pour l’API locale : référence 3.12.16 avec Expat 2.10.0 ;
 - `iproute2` recommandé pour la détection automatique du réseau ;
 - droits suffisants uniquement pour les fonctions réseau choisies.
 
@@ -136,16 +153,23 @@ Voir le [préflight guidé](docs/PREFLIGHT.md).
 
 ## Installation
 
-Le projet ne fournit pas encore de paquet système ni d’installateur.
+Le projet ne fournit pas encore de paquet système. Un installateur de dépendances
+dans un préfixe privé Linux x86_64 est disponible, avec versions et empreintes
+revues : voir [maintenance des dépendances](docs/DEPENDENCY_MAINTENANCE.md).
 
 ```bash
-git clone https://github.com/cryptophil92/audit-suite.git
-cd audit-suite
-chmod +x audit.sh bin/*.sh modules/*.sh ui/*.sh
+# Depuis la racine du dossier de la version choisie
+bash audit.sh --version
+export AUDIT_SUITE_TOOLCHAIN_DIR="$HOME/.local/audit-suite-toolchain"
+bash bin/ci_install_tools.sh --network-tools
+export PATH="$AUDIT_SUITE_TOOLCHAIN_DIR/bin:$PATH"
+python3 bin/check_toolchain.py --exact --network-tools --json
 bash bin/check_deps.sh
 ```
 
-Les versions système des dépendances ne sont pas verrouillées. Pour un environnement reproductible, consignez la distribution et les versions des outils utilisés avec chaque campagne d’audit.
+Les prérequis de compilation et les limites de la revue sont décrits dans cette
+documentation. Le préfixe privé ne met pas à jour Kali lui-même ; consignez la
+distribution et les versions réellement chargées avec chaque campagne.
 
 ## Démarrage
 
@@ -159,24 +183,17 @@ bash bin/smoke_local.sh
 bash audit.sh \
   --dry-run \
   --profile fast \
-  --targets 192.168.1.0/24 \
+  --targets 127.0.0.1 \
   --categories all \
   --run-id DRY_RUN_LOCAL
 ```
 
-### Audit autorisé
+### Avant une exécution
 
-```bash
-bash audit.sh \
-  --profile fast \
-  --targets 192.168.1.0/24 \
-  --categories 10_network_discovery.sh,20_portscan_nmap.sh \
-  --run-id AUDIT_LAB_001
-```
-
-Commencez par `--dry-run`. Ne reprenez pas cet exemple avec une cible que vous n’êtes pas autorisé à auditer.
-Le dry-run affiche les outils, privilèges, skips et replis avant le plan, sans
-lancer de scan.
+Vérifiez les cibles, les contrôles, les limites et l’autorisation. Le terminal
+demande une confirmation explicite. Hors terminal, les scripts existants doivent
+être adaptés aux [nouveaux arguments et codes de sortie](docs/CLI_ARGS.md).
+Un contrôle ignoré limite les conclusions. Un export incomplet demande une reprise.
 
 ### API et tableau de bord locaux
 
@@ -203,6 +220,7 @@ Les options CLI ont priorité sur les menus interactifs :
 --allow-public
 --dry-run
 --list-modules
+--confirm-authorized
 ```
 
 Les profils de référence sont stockés dans `etc/profiles/`. Le détail des arguments figure dans [`docs/CLI_ARGS.md`](docs/CLI_ARGS.md).
@@ -220,27 +238,33 @@ Générer les rapports :
 
 ```bash
 # Pipeline canonique : rapport privé et archive après le manifest
-bash bin/finalize_reports.sh output/<RUN_ID>/manifest.json
+bash bin/finalize_reports.sh output/RUN_1/manifest.json
 
 # Rapport premium privé
-bash bin/report_html.sh output/<RUN_ID>/manifest.json
+bash bin/report_html.sh output/RUN_1/manifest.json
 
 # Copie avec identifiants directs et chemins masqués
-bash bin/report_html.sh --shareable output/<RUN_ID>/manifest.json
+bash bin/report_html.sh --shareable output/RUN_1/manifest.json
 
 # Relevé technique centré sur les modules
-bash bin/report_html.sh --technical output/<RUN_ID>/manifest.json
+bash bin/report_html.sh --technical output/RUN_1/manifest.json
 ```
 
-Ces données peuvent révéler la topologie, les services et les vulnérabilités d’un réseau. Ne les publiez pas et vérifiez le contenu de toute archive avant partage.
+L’archive `<RUN_ID>_PRIVATE_report_pack.tar.gz` contient des données
+sensibles. Conservez-la localement. Vérifiez son inventaire avec
+`bash bin/report_pack.sh --list output/RUN_1/manifest.json`.
+Pour un tiers, régénérez seulement la copie filtrée puis relisez les textes
+et la version imprimée. Aucun envoi automatique.
 
 ## Tests
 
-La suite contient actuellement 30 scripts `tests/test_*.sh`, deux suites Python
-et un smoke test. Le runner unique les découvre automatiquement :
+Le runner unique découvre les scripts `tests/test_*.sh`, les suites Python
+`tests/test_*.py` et le smoke test :
 
 ```bash
+python3 bin/check_toolchain.py --exact --network-tools --json
 bash bin/test_all.sh
+AUDIT_SUITE_SHUFFLE=1 bash bin/test_all.sh
 ```
 
 La CI exécute ShellCheck, tous les tests découverts et le smoke sous Ubuntu.
@@ -256,7 +280,7 @@ JSON afin que le même checkout reste analysable sous Linux et Windows Git Bash.
 
 ## Captures et démonstration
 
-Les captures publiques ne sont pas encore validées. Le plan de production et les règles de confidentialité se trouvent dans [`docs/assets/screenshots/README.md`](docs/assets/screenshots/README.md). Les premiers wireframes sont documentés dans [`docs/ux/WIREFRAMES.md`](docs/ux/WIREFRAMES.md).
+La [recette Web hors ligne](docs/WEB_SHELL.md) utilise des données fictives. Les captures publiques ne sont pas encore validées. Le plan de production et les règles de confidentialité se trouvent dans [`docs/assets/screenshots/README.md`](docs/assets/screenshots/README.md). Les premiers wireframes sont documentés dans [`docs/ux/WIREFRAMES.md`](docs/ux/WIREFRAMES.md).
 
 ## Plateformes
 
@@ -273,16 +297,6 @@ Les captures publiques ne sont pas encore validées. Le plan de production et le
 Voir [`docs/CROSS_PLATFORM_FEASIBILITY.md`](docs/CROSS_PLATFORM_FEASIBILITY.md).
 
 ## Feuille de route
-
-Ordre recommandé :
-
-1. sécuriser les données déjà publiées et corriger les blocages du moteur ;
-2. terminer la CI reproductible et le préflight guidé ;
-3. maintenir un catalogue de maturité honnête et connecter progressivement
-   les sorties réelles au contrat de constats versionné ;
-4. relier rapports, historique, onboarding et accessibilité ;
-5. valider les parcours avec des utilisateurs autorisés ;
-6. étudier la portabilité sans réécriture prématurée.
 
 La roadmap détaillée est disponible dans [`docs/ROADMAP.md`](docs/ROADMAP.md)
 et dans l’[issue GitHub #58](https://github.com/cryptophil92/audit-suite/issues/58).
@@ -318,7 +332,7 @@ adapté du Contributor Covenant 2.1, sont décrites dans [`NOTICE`](NOTICE).
 ## Version et releases
 
 La version applicative est définie uniquement dans [`VERSION`](VERSION). Elle
-est exposée avec le commit source par `./audit.sh --version`,
+est exposée avec le commit source par `bash audit.sh --version`,
 `bash bin/version_json.sh`, l'API locale et les manifests de run.
 
 La stratégie SemVer, les contrôles préalables et la procédure de publication
